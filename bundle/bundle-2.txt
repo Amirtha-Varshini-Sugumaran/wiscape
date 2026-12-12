@@ -1,0 +1,654 @@
+@@@WISCAPE-FILE src/components/Menu.jsx
+import { useEffect, useRef, useState } from 'react';
+
+/** Small "⋯" popup menu. items: [{label, icon, onClick, danger}] */
+export default function Menu({ items, trigger = '⋯', className = '' }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [open]);
+  return (
+    <span className={`menu ${className}`} ref={ref}>
+      <button className="icon-btn" onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }} aria-label="More">{trigger}</button>
+      {open && (
+        <div className="menu-pop" onClick={(e) => e.stopPropagation()}>
+          {items.filter(Boolean).map((it) => (
+            <button key={it.label} className={`menu-item ${it.danger ? 'danger' : ''}`}
+              onClick={() => { setOpen(false); it.onClick(); }}>
+              <span className="mi-icon">{it.icon}</span>{it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
+export function Modal({ title, onClose, children, wide }) {
+  useEffect(() => {
+    const esc = (e) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [onClose]);
+  return (
+    <div className="modal-back" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`modal ${wide ? 'wide' : ''}`}>
+        <div className="modal-head"><h3>{title}</h3><button className="icon-btn" onClick={onClose}>✕</button></div>
+        <div className="modal-body">{children}</div>
+      </div>
+    </div>
+  );
+}
+@@@WISCAPE-FILE src/components/PageView.jsx
+import { useEffect, useRef, useState, useCallback } from 'react';
+import Editor from './Editor.jsx';
+import Preview, { toggleTaskAt } from './Preview.jsx';
+import InsertMenu from './InsertMenu.jsx';
+import { updatePage, createPage } from '../lib/actions.js';
+import { saveAttachment } from '../lib/attachments.js';
+
+const MODES = [
+  { id: 'edit', label: 'Write', icon: '✏️' },
+  { id: 'split', label: 'Split', icon: '◫' },
+  { id: 'read', label: 'Read', icon: '👁' },
+];
+
+export default function PageView({ page, notebook, crumbs, children, onOpen, onWikiLink, mode, setMode }) {
+  const [draft, setDraft] = useState(page.content);
+  const [title, setTitle] = useState(page.title);
+  const editorRef = useRef(null);
+  const saveTimer = useRef(null);
+  const pendingRef = useRef(false);
+  const fileRef = useRef(null);
+
+  // Switching page: load its text. Same page updated from another device:
+  // accept the new text only if you have no unsaved typing.
+  const lastId = useRef(page.id);
+  useEffect(() => {
+    if (lastId.current !== page.id) {
+      lastId.current = page.id;
+      pendingRef.current = false;
+      draftRef.current = page.content;
+      setDraft(page.content);
+      setTitle(page.title);
+      return;
+    }
+    if (!pendingRef.current) { draftRef.current = page.content; setDraft(page.content); }
+  }, [page.id, page.content]);
+  useEffect(() => { setTitle(page.title); }, [page.title]);
+
+  const save = useCallback((text) => {
+    pendingRef.current = true;
+    clearTimeout(saveTimer.current);
+    const id = page.id;
+    saveTimer.current = setTimeout(async () => {
+      await updatePage(id, { content: text });
+      pendingRef.current = false;
+    }, 400);
+  }, [page.id]);
+
+  const draftRef = useRef(draft);
+  const onChange = (text) => { draftRef.current = text; setDraft(text); save(text); };
+
+  // Save immediately when leaving the page or closing the tab.
+  useEffect(() => {
+    const id = page.id;
+    const flush = () => {
+      if (!pendingRef.current) return;
+      clearTimeout(saveTimer.current);
+      pendingRef.current = false;
+      updatePage(id, { content: draftRef.current });
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', flush);
+      flush();
+    };
+  }, [page.id]);
+
+  const insert = async (item) => {
+    if (item.action === 'image') { fileRef.current?.click(); return; }
+    if (mode === 'read') {
+      // In read mode, add to the end of the note.
+      const text = draft + (draft.endsWith('\n') || !draft ? '' : '\n') + item.text;
+      onChange(text);
+      return;
+    }
+    editorRef.current?.insert(item.text);
+  };
+
+  const onPickImages = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    for (const f of files) {
+      const md = (await saveAttachment(f, f.name)).markdown + '\n';
+      if (mode === 'read') onChange(draft + '\n' + md); else editorRef.current?.insert(md);
+    }
+  };
+
+  const commitTitle = () => {
+    const t = title.trim() || 'Untitled';
+    if (t !== page.title) updatePage(page.id, { title: t });
+  };
+
+  const changeIcon = () => {
+    const icon = prompt('Pick an emoji for this page', page.icon || '📄');
+    if (icon) updatePage(page.id, { icon: icon.trim().slice(0, 4) });
+  };
+
+  return (
+    <div className="page">
+      <div className="page-bar">
+        <div className="crumbs">
+          <span className="crumb">{notebook?.icon} {notebook?.title}</span>
+          {crumbs.map((c) => (
+            <span key={c.id}>
+              <span className="crumb-sep">›</span>
+              <button className="crumb link" onClick={() => onOpen(c.id)}>{c.title}</button>
+            </span>
+          ))}
+        </div>
+        <div className="page-tools">
+          <InsertMenu onPick={insert} />
+          <div className="seg">
+            {MODES.map((m) => (
+              <button key={m.id} className={mode === m.id ? 'on' : ''} onClick={() => setMode(m.id)} title={m.label}>
+                <span className="seg-icon">{m.icon}</span><span className="seg-label">{m.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="page-head">
+        <button className="page-icon" onClick={changeIcon} title="Change icon">{page.icon || '📄'}</button>
+        <input
+          className="page-title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={commitTitle}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); editorRef.current?.focus(); } }}
+          placeholder="Untitled"
+        />
+      </div>
+
+      <div className={`page-body mode-${mode}`}>
+        {mode !== 'read' && (
+          <div className="pane pane-edit">
+            <Editor ref={editorRef} value={draft} onChange={onChange} />
+          </div>
+        )}
+        {mode !== 'edit' && (
+          <div className="pane pane-read">
+            {draft.trim()
+              ? <Preview source={draft} onToggleTask={(off) => onChange(toggleTaskAt(draft, off))} onWikiLink={onWikiLink} />
+              : <div className="empty-note">This page is empty. Switch to <b>Write</b> or use <b>Insert</b> to add a table, box, chart or diagram.</div>}
+            {children.length > 0 && (
+              <div className="subpages">
+                <div className="subpages-title">Subpages</div>
+                <div className="subpage-grid">
+                  {children.map((c) => (
+                    <button key={c.id} className="subpage-card" onClick={() => onOpen(c.id)}>
+                      <span className="sp-icon">{c.icon || '📄'}</span><span>{c.title}</span>
+                    </button>
+                  ))}
+                  <button className="subpage-card add" onClick={async () => onOpen((await createPage(page.notebook_id, page.id)).id)}>
+                    <span className="sp-icon">＋</span><span>New subpage</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={onPickImages} />
+    </div>
+  );
+}
+@@@WISCAPE-FILE src/components/Preview.jsx
+import { memo } from 'react';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import rehypeHighlight from 'rehype-highlight';
+import 'katex/dist/katex.min.css';
+import { remarkCallouts, remarkWikiLinks } from '../lib/markdown.js';
+import { BlockBoundary, ChartBlock, MermaidBlock, AttachmentImage, CopyButton, useIsDark } from './Blocks.jsx';
+
+const remarkPlugins = [remarkGfm, remarkMath, remarkCallouts, remarkWikiLinks];
+const rehypePlugins = [rehypeKatex, [rehypeHighlight, { plainText: ['mermaid', 'chart', 'flowchart'] }]];
+
+const urlTransform = (url) =>
+  url.startsWith('attachment:') || url.startsWith('wiki:') ? url : defaultUrlTransform(url);
+
+const textOf = (children) =>
+  typeof children === 'string' ? children
+    : Array.isArray(children) ? children.map(textOf).join('')
+    : children?.props ? textOf(children.props.children) : '';
+
+function Preview({ source, onToggleTask, onWikiLink }) {
+  const dark = useIsDark();
+
+  const components = {
+    code({ className, children, node, ...rest }) {
+      const lang = /language-([\w-]+)/.exec(className || '')?.[1];
+      const raw = textOf(children).replace(/\n$/, '');
+      if (lang === 'chart') return <BlockBoundary source={raw}><ChartBlock source={raw} dark={dark} /></BlockBoundary>;
+      if (lang === 'mermaid' || lang === 'flowchart') return <BlockBoundary source={raw}><MermaidBlock source={raw} dark={dark} /></BlockBoundary>;
+      return <code className={className} {...rest}>{children}</code>;
+    },
+    pre({ children, node }) {
+      const child = node?.children?.[0];
+      const cls = child?.properties?.className?.join?.(' ') || '';
+      if (/language-(chart|mermaid|flowchart)\b/.test(cls)) return <>{children}</>;
+      const lang = /language-([\w-]+)/.exec(cls)?.[1];
+      return (
+        <div className="code-wrap">
+          <div className="code-head"><span>{lang || 'code'}</span><CopyButton text={textOf(children)} /></div>
+          <pre>{children}</pre>
+        </div>
+      );
+    },
+    img: ({ node, ...p }) => <AttachmentImage {...p} />,
+    a({ href = '', children, node, ...rest }) {
+      if (href.startsWith('wiki:')) {
+        const target = decodeURIComponent(href.slice(5));
+        return <a href="#" className="wikilink" onClick={(e) => { e.preventDefault(); onWikiLink?.(target); }}>{children}</a>;
+      }
+      return <a href={href} target="_blank" rel="noreferrer noopener" {...rest}>{children}</a>;
+    },
+    table: ({ node, ...p }) => <div className="table-wrap"><table {...p} /></div>,
+    input({ node, type, checked, ...rest }) {
+      if (type !== 'checkbox') return <input type={type} {...rest} />;
+      return <input type="checkbox" checked={!!checked} onChange={() => {}} className="task-box" />;
+    },
+    li({ node, className, children, ...rest }) {
+      const isTask = (className || '').includes('task-list-item');
+      if (!isTask) return <li className={className} {...rest}>{children}</li>;
+      const offset = node?.position?.start?.offset;
+      return (
+        <li className={className} {...rest}
+          onClickCapture={(e) => {
+            if (e.target.type === 'checkbox' && offset != null) { e.preventDefault(); onToggleTask?.(offset); }
+          }}>
+          {children}
+        </li>
+      );
+    },
+  };
+
+  return (
+    <div className="markdown">
+      <ReactMarkdown
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={rehypePlugins}
+        urlTransform={urlTransform}
+        components={components}
+      >
+        {source}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+export default memo(Preview);
+
+/** Flip "- [ ]" ↔ "- [x]" for the task list item starting at `offset`. */
+export function toggleTaskAt(source, offset) {
+  const slice = source.slice(offset, offset + 40);
+  const m = slice.match(/\[( |x|X)\]/);
+  if (!m) return source;
+  const at = offset + m.index + 1;
+  return source.slice(0, at) + (m[1] === ' ' ? 'x' : ' ') + source.slice(at + 1);
+}
+@@@WISCAPE-FILE src/components/Sidebar.jsx
+import { useMemo, useState } from 'react';
+import Menu, { Modal } from './Menu.jsx';
+import {
+  createNotebook, updateNotebook, deleteNotebook, createPage, updatePage,
+  deletePage, movePage, between, restorePage, restoreNotebook,
+} from '../lib/actions.js';
+
+const COLORS = ['#7c5cff', '#4f8cff', '#22c3a6', '#3ed174', '#e5c33b', '#ff8a3d', '#f25f8b', '#a0a0b8'];
+
+function useCollapsed() {
+  const [set, setSet] = useState(() => new Set(JSON.parse(localStorage.getItem('wiscape:collapsed') || '[]')));
+  const toggle = (id) => setSet((s) => {
+    const n = new Set(s);
+    n.has(id) ? n.delete(id) : n.add(id);
+    localStorage.setItem('wiscape:collapsed', JSON.stringify([...n]));
+    return n;
+  });
+  return [set, toggle];
+}
+
+export default function Sidebar({ notebooks, pages, currentId, onOpen, footer }) {
+  const [collapsed, toggle] = useCollapsed();
+  const [editing, setEditing] = useState(null); // id being renamed
+  const [moving, setMoving] = useState(null); // page being moved
+  const [query, setQuery] = useState('');
+  const [showTrash, setShowTrash] = useState(false);
+  const [drag, setDrag] = useState(null); // { id, over, zone }
+
+  const liveNbs = useMemo(() => notebooks.filter((n) => !n.deleted).sort((a, b) => a.position - b.position), [notebooks]);
+  const live = useMemo(() => {
+    const ok = new Set(liveNbs.map((n) => n.id));
+    return pages.filter((p) => !p.deleted && ok.has(p.notebook_id));
+  }, [pages, liveNbs]);
+
+  const childrenOf = useMemo(() => {
+    const m = new Map();
+    for (const p of live) {
+      const key = p.parent_id ? `p:${p.parent_id}` : `n:${p.notebook_id}`;
+      if (!m.has(key)) m.set(key, []);
+      m.get(key).push(p);
+    }
+    for (const arr of m.values()) arr.sort((a, b) => a.position - b.position);
+    return m;
+  }, [live]);
+
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+    return live.filter((p) => p.title.toLowerCase().includes(q) || (p.content || '').toLowerCase().includes(q)).slice(0, 50);
+  }, [query, live]);
+
+  const addPage = async (nbId, parentId = null) => {
+    const p = await createPage(nbId, parentId);
+    if (parentId && collapsed.has(parentId)) toggle(parentId);
+    if (!parentId && collapsed.has(nbId)) toggle(nbId);
+    onOpen(p.id);
+    setEditing(p.id);
+  };
+
+  const addNotebook = async () => {
+    const nb = await createNotebook('New notebook', { color: COLORS[liveNbs.length % COLORS.length] });
+    setEditing(nb.id);
+  };
+
+  // ---- drag & drop ----
+  const zoneFor = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const y = (e.clientY - r.top) / r.height;
+    return y < 0.28 ? 'before' : y > 0.72 ? 'after' : 'inside';
+  };
+  const onDrop = async (target) => {
+    if (!drag || drag.id === target.id) { setDrag(null); return; }
+    const zone = drag.zone;
+    if (zone === 'inside') {
+      await movePage(drag.id, { notebookId: target.notebook_id, parentId: target.id });
+      if (collapsed.has(target.id)) toggle(target.id);
+    } else {
+      const sibs = (childrenOf.get(target.parent_id ? `p:${target.parent_id}` : `n:${target.notebook_id}`) || []).filter((s) => s.id !== drag.id);
+      const i = sibs.findIndex((s) => s.id === target.id);
+      const pos = zone === 'before' ? between(sibs[i - 1]?.position, target.position) : between(target.position, sibs[i + 1]?.position);
+      await movePage(drag.id, { notebookId: target.notebook_id, parentId: target.parent_id || null, position: pos });
+    }
+    setDrag(null);
+  };
+
+  const renderPages = (key, depth) => (childrenOf.get(key) || []).map((p) => {
+    const kids = childrenOf.get(`p:${p.id}`) || [];
+    const isOpen = !collapsed.has(p.id);
+    const dz = drag && drag.over === p.id ? `drop-${drag.zone}` : '';
+    return (
+      <div key={p.id}>
+        <div
+          className={`tree-row ${currentId === p.id ? 'active' : ''} ${dz}`}
+          style={{ paddingLeft: 8 + depth * 16 }}
+          draggable={editing !== p.id}
+          onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; setDrag({ id: p.id }); }}
+          onDragOver={(e) => { if (!drag) return; e.preventDefault(); const zone = zoneFor(e); if (drag.over !== p.id || drag.zone !== zone) setDrag({ ...drag, over: p.id, zone }); }}
+          onDragLeave={() => drag && drag.over === p.id && setDrag({ ...drag, over: null })}
+          onDrop={(e) => { e.preventDefault(); onDrop(p); }}
+          onDragEnd={() => setDrag(null)}
+          onClick={() => editing !== p.id && onOpen(p.id)}
+        >
+          <button className={`caret ${kids.length ? '' : 'invisible'}`} onClick={(e) => { e.stopPropagation(); toggle(p.id); }}>
+            {isOpen ? '▾' : '▸'}
+          </button>
+          <span className="row-icon">{p.icon || '📄'}</span>
+          {editing === p.id
+            ? <RenameInput value={p.title} onDone={(t) => { setEditing(null); if (t) updatePage(p.id, { title: t }); }} />
+            : <span className="row-title">{p.title}</span>}
+          <span className="row-actions">
+            <button className="icon-btn" title="Add subpage" onClick={(e) => { e.stopPropagation(); addPage(p.notebook_id, p.id); }}>＋</button>
+            <Menu items={[
+              { icon: '✏️', label: 'Rename', onClick: () => setEditing(p.id) },
+              { icon: '📄', label: 'Add subpage', onClick: () => addPage(p.notebook_id, p.id) },
+              { icon: '📂', label: 'Move to…', onClick: () => setMoving(p) },
+              { icon: '🗑', label: 'Move to trash', danger: true, onClick: () => deletePage(p.id) },
+            ]} />
+          </span>
+        </div>
+        {isOpen && kids.length > 0 && renderPages(`p:${p.id}`, depth + 1)}
+      </div>
+    );
+  });
+
+  return (
+    <aside className="sidebar">
+      <div className="brand">
+        <img src="/icon.svg" alt="" className="brand-logo" />
+        <span className="brand-name">Wiscape</span>
+      </div>
+
+      <div className="search">
+        <input placeholder="🔍 Search notes…" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </div>
+
+      <div className="tree">
+        {results ? (
+          <div className="results">
+            {results.length === 0 && <div className="muted pad">No matches</div>}
+            {results.map((p) => (
+              <div key={p.id} className={`tree-row ${currentId === p.id ? 'active' : ''}`} onClick={() => onOpen(p.id)} style={{ paddingLeft: 10 }}>
+                <span className="row-icon">{p.icon || '📄'}</span><span className="row-title">{p.title}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <>
+            {liveNbs.map((nb) => {
+              const isOpen = !collapsed.has(nb.id);
+              const dropTop = drag && drag.over === `nb:${nb.id}`;
+              return (
+                <div key={nb.id} className="notebook">
+                  <div
+                    className={`nb-row ${dropTop ? 'drop-inside' : ''}`}
+                    style={{ '--nb': nb.color }}
+                    onClick={() => toggle(nb.id)}
+                    onDragOver={(e) => { if (!drag) return; e.preventDefault(); if (drag.over !== `nb:${nb.id}`) setDrag({ ...drag, over: `nb:${nb.id}`, zone: 'inside' }); }}
+                    onDrop={async (e) => { e.preventDefault(); if (drag) { await movePage(drag.id, { notebookId: nb.id, parentId: null }); setDrag(null); } }}
+                  >
+                    <span className="caret">{isOpen ? '▾' : '▸'}</span>
+                    <span className="row-icon">{nb.icon || '📓'}</span>
+                    {editing === nb.id
+                      ? <RenameInput value={nb.title} onDone={(t) => { setEditing(null); if (t) updateNotebook(nb.id, { title: t }); }} />
+                      : <span className="row-title nb-title">{nb.title}</span>}
+                    <span className="row-actions">
+                      <button className="icon-btn" title="Add page" onClick={(e) => { e.stopPropagation(); addPage(nb.id); }}>＋</button>
+                      <Menu items={[
+                        { icon: '📄', label: 'Add page', onClick: () => addPage(nb.id) },
+                        { icon: '✏️', label: 'Rename', onClick: () => setEditing(nb.id) },
+                        { icon: '😀', label: 'Change icon', onClick: () => { const i = prompt('Emoji for this notebook', nb.icon); if (i) updateNotebook(nb.id, { icon: i.trim().slice(0, 4) }); } },
+                        { icon: '🎨', label: 'Change colour', onClick: () => updateNotebook(nb.id, { color: COLORS[(COLORS.indexOf(nb.color) + 1) % COLORS.length] }) },
+                        { icon: '🗑', label: 'Move to trash', danger: true, onClick: () => { if (confirm(`Move "${nb.title}" and all its pages to the trash? You can restore it later.`)) deleteNotebook(nb.id); } },
+                      ]} />
+                    </span>
+                  </div>
+                  {isOpen && (
+                    <div className="nb-pages">
+                      {renderPages(`n:${nb.id}`, 1)}
+                      {!(childrenOf.get(`n:${nb.id}`) || []).length && (
+                        <button className="ghost-add" onClick={() => addPage(nb.id)}>＋ Add a page</button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            <button className="ghost-add strong" onClick={addNotebook}>＋ New notebook</button>
+            <button className="ghost-add" onClick={() => setShowTrash(true)}>🗑 Trash</button>
+          </>
+        )}
+      </div>
+
+      <div className="side-foot">{footer}</div>
+
+      {moving && (
+        <MoveDialog page={moving} notebooks={liveNbs} childrenOf={childrenOf}
+          onClose={() => setMoving(null)}
+          onPick={async (notebookId, parentId) => { await movePage(moving.id, { notebookId, parentId }); setMoving(null); }} />
+      )}
+      {showTrash && (
+        <TrashDialog notebooks={notebooks} pages={pages} onClose={() => setShowTrash(false)} />
+      )}
+    </aside>
+  );
+}
+
+function RenameInput({ value, onDone }) {
+  const [v, setV] = useState(value);
+  return (
+    <input
+      className="rename" autoFocus value={v}
+      onFocus={(e) => e.target.select()}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={() => onDone(v.trim())}
+      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') onDone(null); }}
+    />
+  );
+}
+
+function MoveDialog({ page, notebooks, childrenOf, onClose, onPick }) {
+  const blocked = new Set([page.id]);
+  const collect = (id) => (childrenOf.get(`p:${id}`) || []).forEach((c) => { blocked.add(c.id); collect(c.id); });
+  collect(page.id);
+  const rows = [];
+  const walk = (key, depth, nbId) => (childrenOf.get(key) || []).forEach((p) => {
+    if (blocked.has(p.id)) return;
+    rows.push(
+      <button key={p.id} className="move-row" style={{ paddingLeft: 12 + depth * 18 }} onClick={() => onPick(nbId, p.id)}>
+        {p.icon || '📄'} {p.title}
+      </button>,
+    );
+    walk(`p:${p.id}`, depth + 1, nbId);
+  });
+  notebooks.forEach((nb) => {
+    rows.push(
+      <button key={nb.id} className="move-row nb" onClick={() => onPick(nb.id, null)}>
+        {nb.icon} {nb.title} <span className="muted">(top level)</span>
+      </button>,
+    );
+    walk(`n:${nb.id}`, 1, nb.id);
+  });
+  return (
+    <Modal title={`Move "${page.title}" to…`} onClose={onClose}>
+      <div className="move-list">{rows}</div>
+    </Modal>
+  );
+}
+
+function TrashDialog({ notebooks, pages, onClose }) {
+  const nbs = notebooks.filter((n) => n.deleted);
+  const deletedIds = new Set(pages.filter((p) => p.deleted).map((p) => p.id));
+  // Only show the top of each deleted branch.
+  const ps = pages.filter((p) => p.deleted && !(p.parent_id && deletedIds.has(p.parent_id)));
+  return (
+    <Modal title="Trash" onClose={onClose}>
+      {!nbs.length && !ps.length && <div className="muted">Trash is empty.</div>}
+      {nbs.map((n) => (
+        <div key={n.id} className="trash-row">
+          <span>{n.icon} {n.title} <span className="muted">notebook</span></span>
+          <button className="btn" onClick={() => restoreNotebook(n.id)}>Restore</button>
+        </div>
+      ))}
+      {ps.map((p) => (
+        <div key={p.id} className="trash-row">
+          <span>{p.icon || '📄'} {p.title}</span>
+          <button className="btn" onClick={() => restorePage(p.id)}>Restore</button>
+        </div>
+      ))}
+      <p className="muted small">Nothing in the trash is ever permanently deleted, so you can always bring it back.</p>
+    </Modal>
+  );
+}
+@@@WISCAPE-FILE src/components/Transfer.jsx
+import { useRef, useState } from 'react';
+import { Modal } from './Menu.jsx';
+import { collectEntries, importEntries } from '../lib/importer.js';
+import { exportAll } from '../lib/exporter.js';
+
+export function ImportDialog({ onClose, onOpen }) {
+  const filesRef = useRef(null);
+  const folderRef = useRef(null);
+  const [progress, setProgress] = useState('');
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+
+  const run = async (fileList) => {
+    if (!fileList?.length) return;
+    setError(''); setResult(null); setProgress('Reading files…');
+    try {
+      const entries = await collectEntries([...fileList]);
+      const r = await importEntries(entries, { onProgress: setProgress });
+      setResult(r);
+    } catch (e) {
+      setError(e.message || String(e));
+    } finally {
+      setProgress('');
+    }
+  };
+
+  return (
+    <Modal title="Import notes" onClose={onClose}>
+      {!result && (
+        <>
+          <p className="muted">Bring in notes from <b>Obsidian</b>, <b>Notion</b> (Export → Markdown & CSV) or any <b>.md / .txt</b> files. Folders become notebooks and subfolders become subpages; images, tables and boxes come along.</p>
+          <div className="import-options">
+            <button className="import-opt" onClick={() => filesRef.current.click()} disabled={!!progress}>
+              <span className="io-icon">🗜️</span><b>ZIP or files</b><span className="muted small">A zipped vault, a Notion export, or .md files</span>
+            </button>
+            <button className="import-opt" onClick={() => folderRef.current.click()} disabled={!!progress}>
+              <span className="io-icon">📁</span><b>Whole folder</b><span className="muted small">Pick your Obsidian vault folder (computer only)</span>
+            </button>
+          </div>
+          {progress && <div className="progress">⏳ {progress}</div>}
+          {error && <div className="auth-msg bad">{error}</div>}
+          <input ref={filesRef} type="file" hidden multiple accept=".zip,.md,.markdown,.txt,image/*" onChange={(e) => run(e.target.files)} />
+          <input ref={folderRef} type="file" hidden webkitdirectory="" directory="" multiple onChange={(e) => run(e.target.files)} />
+        </>
+      )}
+      {result && (
+        <div className="import-done">
+          <div className="big-emoji">🎉</div>
+          <p>Imported <b>{result.pages}</b> pages into <b>{result.notebooks}</b> notebook{result.notebooks === 1 ? '' : 's'}{result.images ? <>, with <b>{result.images}</b> images</> : ''}.</p>
+          <button className="btn primary" onClick={() => { if (result.firstPage) onOpen(result.firstPage); onClose(); }}>Open notes</button>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+export function ExportButton() {
+  const [busy, setBusy] = useState('');
+  const run = async () => {
+    setBusy('…');
+    try { await exportAll(setBusy); } catch (e) { alert('Export failed: ' + e.message); }
+    setBusy('');
+  };
+  return (
+    <button className="btn small" onClick={run} disabled={!!busy} title="Download all notes as Markdown (opens in Obsidian)">
+      {busy ? `⏳ ${busy}` : '⬇ Export'}
+    </button>
+  );
+}
