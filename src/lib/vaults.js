@@ -31,14 +31,13 @@ export function parseRegistry(page, mainName = 'Wiscape') {
   let data = {};
   try { data = JSON.parse(page?.content || '{}'); } catch { /* ignore */ }
   const vaults = Array.isArray(data.vaults) ? data.vaults.filter((v) => v && v.id && v.name) : [];
-  if (!vaults.some((v) => v.id === MAIN)) vaults.unshift({ id: MAIN, name: mainName, created_at: '' });
-  return { vaults, nb: data.nb && typeof data.nb === 'object' ? data.nb : {} };
+  const removedMain = !!data.removedMain;
+  if (!removedMain && !vaults.some((v) => v.id === MAIN)) vaults.unshift({ id: MAIN, name: mainName, created_at: '' });
+  return { vaults, nb: data.nb && typeof data.nb === 'object' ? data.nb : {}, removedMain };
 }
 
-export const vaultOf = (reg, notebookId) => {
-  const v = reg.nb[notebookId];
-  return v && reg.vaults.some((x) => x.id === v) ? v : MAIN;
-};
+// A notebook whose vault was deleted belongs to no vault, so it is never shown.
+export const vaultOf = (reg, notebookId) => reg.nb[notebookId] || MAIN;
 
 // ---- writing (serialised so quick successive edits never overwrite each other) ----
 let queue = Promise.resolve();
@@ -58,7 +57,7 @@ function edit(mutator, mainName) {
     }
     const reg = parseRegistry(page, mainName);
     const result = mutator(reg);
-    await db().pages.put({ ...page, content: JSON.stringify({ vaults: reg.vaults, nb: reg.nb }), updated_at: t, dirty: 1 });
+    await db().pages.put({ ...page, content: JSON.stringify({ vaults: reg.vaults, nb: reg.nb, removedMain: reg.removedMain || undefined }), updated_at: t, dirty: 1 });
     scheduleSync(800);
     return result;
   }).catch((e) => { console.error('Vault update failed', e); });
@@ -74,17 +73,29 @@ export function renameVault(id, name, mainName) {
   return edit((reg) => { const v = reg.vaults.find((x) => x.id === id); if (v) v.name = name.trim() || v.name; }, mainName);
 }
 
-/** Remove a vault from the list and put its notebooks in the trash. */
-export async function removeVault(id, mainName) {
-  if (id === MAIN) return;
-  const ids = [];
+/** Delete a vault and everything in it, on every device. The last vault can't be deleted. */
+export async function deleteVault(id, mainName) {
+  let ok = false;
   await edit((reg) => {
+    if (reg.vaults.length <= 1) return;
     reg.vaults = reg.vaults.filter((v) => v.id !== id);
-    for (const [nb, v] of Object.entries(reg.nb)) if (v === id) { ids.push(nb); delete reg.nb[nb]; }
+    if (id === MAIN) reg.removedMain = true;
+    ok = true;
   }, mainName);
+  if (!ok) return false;
+  // Notebooks keep pointing at the deleted vault, so they are hidden everywhere.
+  const notebooks = await db().notebooks.toArray();
+  const pages = await db().pages.toArray();
+  const { page } = findRegistry(notebooks, pages);
+  const reg = parseRegistry(page, mainName);
+  const gone = notebooks.filter((n) => !isSystemNotebook(n) && vaultOf(reg, n.id) === id).map((n) => n.id);
   const t = now();
-  if (ids.length) await db().notebooks.where('id').anyOf(ids).modify({ deleted: 1, updated_at: t, dirty: 1 });
-  scheduleSync();
+  if (gone.length) {
+    await db().notebooks.where('id').anyOf(gone).modify({ deleted: 1, updated_at: t, dirty: 1 });
+    await db().pages.where('notebook_id').anyOf(gone).modify({ deleted: 1, updated_at: t, dirty: 1 });
+  }
+  scheduleSync(300);
+  return true;
 }
 
 // ---- which vault is open on this device ----

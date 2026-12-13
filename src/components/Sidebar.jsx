@@ -11,6 +11,40 @@ const ICON = import.meta.env.BASE_URL + 'icon.svg';
 
 const COLORS = ['#4e8c74', '#d4a24c', '#5b8fb0', '#a47fb8', '#c7728a', '#84b36a', '#6fb3b0', '#8a96a3'];
 
+// How the file list is ordered, like Obsidian's "Change sort order".
+export const SORTS = [
+  { id: 'manual', label: 'Manual (drag and drop)' },
+  { id: 'az', label: 'File name (A to Z)' },
+  { id: 'za', label: 'File name (Z to A)' },
+  { id: 'mod-new', label: 'Modified time (new to old)' },
+  { id: 'mod-old', label: 'Modified time (old to new)' },
+  { id: 'new', label: 'Created time (new to old)' },
+  { id: 'old', label: 'Created time (old to new)' },
+];
+const byName = (a, b) => (a.title || '').localeCompare(b.title || '', undefined, { numeric: true, sensitivity: 'base' });
+function sorter(sort, modOf = (x) => x.updated_at || '') {
+  switch (sort) {
+    case 'az': return byName;
+    case 'za': return (a, b) => byName(b, a);
+    case 'mod-new': return (a, b) => modOf(b).localeCompare(modOf(a)) || byName(a, b);
+    case 'mod-old': return (a, b) => modOf(a).localeCompare(modOf(b)) || byName(a, b);
+    case 'new': return (a, b) => (b.created_at || '').localeCompare(a.created_at || '') || byName(a, b);
+    case 'old': return (a, b) => (a.created_at || '').localeCompare(b.created_at || '') || byName(a, b);
+    default: return (a, b) => (a.position || 0) - (b.position || 0);
+  }
+}
+function useSort() {
+  const [sort, setSort] = useState(() => localStorage.getItem('wiscape:sort') || 'manual');
+  return [sort, (v) => { localStorage.setItem('wiscape:sort', v); setSort(v); }];
+}
+function SortMenu({ sort, setSort }) {
+  return (
+    <Menu className="sort-menu" trigger={<Icon name="sort" />} items={SORTS.map((o) => ({
+      icon: o.id === sort ? '✓' : '', label: o.label, onClick: () => setSort(o.id),
+    }))} />
+  );
+}
+
 function useCollapsed() {
   const [set, setSet] = useState(() => new Set(JSON.parse(localStorage.getItem('wiscape:collapsed') || '[]')));
   const toggle = (id) => setSet((s) => {
@@ -33,11 +67,18 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
   const [showTrash, setShowTrash] = useState(false);
   const [drag, setDrag] = useState(null); // { id, over, zone }
 
-  const liveNbs = useMemo(() => notebooks.filter((n) => !n.deleted).sort((a, b) => a.position - b.position), [notebooks]);
+  const [sort, setSort] = useSort();
   const live = useMemo(() => {
-    const ok = new Set(liveNbs.map((n) => n.id));
+    const ok = new Set(notebooks.filter((n) => !n.deleted).map((n) => n.id));
     return pages.filter((p) => !p.deleted && ok.has(p.notebook_id));
-  }, [pages, liveNbs]);
+  }, [pages, notebooks]);
+  const liveNbs = useMemo(() => {
+    // A notebook counts as modified when anything inside it was.
+    const latest = new Map();
+    for (const p of live) if ((p.updated_at || '') > (latest.get(p.notebook_id) || '')) latest.set(p.notebook_id, p.updated_at);
+    const mod = (n) => [n.updated_at || '', latest.get(n.id) || ''].sort().pop();
+    return notebooks.filter((n) => !n.deleted).sort(sorter(sort, mod));
+  }, [notebooks, live, sort]);
 
   const childrenOf = useMemo(() => {
     const m = new Map();
@@ -46,9 +87,10 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
       if (!m.has(key)) m.set(key, []);
       m.get(key).push(p);
     }
-    for (const arr of m.values()) arr.sort((a, b) => a.position - b.position);
+    const cmp = sorter(sort);
+    for (const arr of m.values()) arr.sort(cmp);
     return m;
-  }, [live]);
+  }, [live, sort]);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -92,6 +134,7 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
       await movePage(drag.id, { notebookId: target.notebook_id, parentId: target.id });
       if (collapsed.has(target.id)) toggle(target.id);
     } else {
+      if (sort !== 'manual') setSort('manual');
       const sibs = (childrenOf.get(target.parent_id ? `p:${target.parent_id}` : `n:${target.notebook_id}`) || []).filter((s) => s.id !== drag.id);
       const i = sibs.findIndex((s) => s.id === target.id);
       const pos = zone === 'before' ? between(sibs[i - 1]?.position, target.position) : between(target.position, sibs[i + 1]?.position);
@@ -159,6 +202,7 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
         <button className="icon-btn" title="New note" onClick={onNewNote}><Icon name="edit" /></button>
         <button className="icon-btn" title="New notebook" onClick={addNotebook}><Icon name="folderPlus" /></button>
         <button className="icon-btn" title="Import notes" onClick={onImport}><Icon name="upload" /></button>
+        <span title="Change sort order"><SortMenu sort={sort} setSort={setSort} /></span>
         <button className="icon-btn" title={allCollapsed ? 'Expand all' : 'Collapse all'}
           onClick={() => setAllCollapsed(allCollapsed ? [] : [...liveNbs.map((n) => n.id), ...live.map((p) => p.id)])}>
           <Icon name={allCollapsed ? 'expand' : 'collapse'} />
@@ -172,7 +216,10 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
       {!results && (
         <div className="section-head">
           <span>Notebooks</span>
-          <button className="icon-btn" title="New notebook" onClick={addNotebook}>＋</button>
+          <span className="section-tools">
+            <span title="Change sort order"><SortMenu sort={sort} setSort={setSort} /></span>
+            <button className="icon-btn" title="New notebook" onClick={addNotebook}>＋</button>
+          </span>
         </div>
       )}
       <div className="tree">
@@ -236,7 +283,6 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
         <button className={`ribbon-dup ${view === 'graph' ? 'on' : ''}`} onClick={() => onNav('graph')}><span>🕸</span>Graph view</button>
         <button className="ribbon-dup" onClick={onImport}><span>⬆</span>Import notes</button>
         <button className="trash-btn" onClick={() => setShowTrash(true)}><span>🗑</span>Trash</button>
-        <button className={`ribbon-dup ${view === 'settings' ? 'on' : ''}`} onClick={() => onNav('settings')}><span>⚙️</span>Settings</button>
         <div className="vault-bar">
           <button className="vault-name" title="Switch or create a vault" aria-haspopup="menu" aria-expanded={vaultMenu}
             onClick={() => setVaultMenu((o) => !o)}><Icon name="chevronsUpDown" size={14} /><span className="ellipsis">{vaultName || 'Wiscape'}</span></button>

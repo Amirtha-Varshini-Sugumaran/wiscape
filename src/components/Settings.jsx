@@ -56,7 +56,7 @@ function Select({ value, onChange, options }) {
   );
 }
 
-export default function Settings({ theme, setTheme, look, setLook, prefs, setPref, mode, setMode, sync, email, vaultName, onRenameVault, onManageVaults,
+export default function Settings({ theme, setTheme, look, setLook, prefs, setPref, mode, setMode, sync, email, vaultName, onRenameVault, onManageVaults, onDeleteVault,
   onSignOut, onImport, onClose, notebooks, pages, initial = 'general' }) {
   const [tab, setTab] = useState(initial);
   const [busy, setBusy] = useState('');
@@ -104,6 +104,9 @@ export default function Settings({ theme, setTheme, look, setLook, prefs, setPre
               </Row>
               <Row name="Vaults" desc="Switch vaults, create a new one, or import notes as a vault.">
                 <button className="btn" onClick={onManageVaults}>Manage vaults…</button>
+              </Row>
+              <Row name="Delete this vault" desc="Permanently delete this vault and every note in it, on all your devices.">
+                <button className="btn danger" onClick={onDeleteVault}>Delete vault…</button>
               </Row>
               <Row name="Your vault" desc={`${stats.nbs} notebooks · ${stats.pages} notes · ${stats.links} links · ${stats.trash} in trash`} />
               <Row name="Sync" desc={!isCloud ? 'Notes are saved in this browser only. Export a backup now and then.'

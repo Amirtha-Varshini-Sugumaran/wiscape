@@ -223,21 +223,10 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
           <div className="pane pane-read">
             {draft.trim()
               ? <Preview source={draft} onToggleTask={(off) => onChange(toggleTaskAt(draft, off))} onWikiLink={onWikiLink} />
-              : <div className="empty-note">This page is empty. Switch to <b>Write</b> or use <b>Insert</b> to add a table, box, chart or diagram.</div>}
+              : children.length ? null : <div className="empty-note">This page is empty. Switch to <b>Write</b> or use <b>Insert</b> to add a table, box, chart or diagram.</div>}
             {children.length > 0 && (
-              <div className="subpages">
-                <div className="subpages-title">Subpages</div>
-                <div className="subpage-grid">
-                  {children.map((c) => (
-                    <button key={c.id} className="subpage-card" onClick={() => onOpen(c.id)}>
-                      <span className="sp-icon">{c.icon || '📄'}</span><span>{c.title}</span>
-                    </button>
-                  ))}
-                  <button className="subpage-card add" onClick={async () => onOpen((await createPage(page.notebook_id, page.id)).id)}>
-                    <span className="sp-icon">＋</span><span>New subpage</span>
-                  </button>
-                </div>
-              </div>
+              <PageIndex page={page} pages={allPages} onOpen={onOpen}
+                onAdd={async () => onOpen((await createPage(page.notebook_id, page.id)).id)} />
             )}
             <Connections page={page} pages={allPages} notebooks={notebooks} onOpen={onOpen} />
           </div>
@@ -255,5 +244,50 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
       </div>
       <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={onPickImages} />
     </div>
+  );
+}
+
+/** Index of every subpage (and their subpages), built automatically from the file tree. */
+function PageIndex({ page, pages, onOpen, onAdd }) {
+  const kidsOf = useMemo(() => {
+    const m = new Map();
+    for (const p of pages) {
+      if (p.deleted || !p.parent_id) continue;
+      if (!m.has(p.parent_id)) m.set(p.parent_id, []);
+      m.get(p.parent_id).push(p);
+    }
+    const cmp = (a, b) => (a.position || 0) - (b.position || 0) || a.title.localeCompare(b.title, undefined, { numeric: true });
+    for (const a of m.values()) a.sort(cmp);
+    return m;
+  }, [pages]);
+  const count = useMemo(() => {
+    let n = 0; const walk = (id, d) => { if (d > 30) return; for (const c of kidsOf.get(id) || []) { n++; walk(c.id, d + 1); } };
+    walk(page.id, 0); return n;
+  }, [kidsOf, page.id]);
+  const list = (id, depth) => {
+    const kids = kidsOf.get(id) || [];
+    if (!kids.length || depth > 30) return null;
+    return (
+      <ul className={depth ? 'idx-sub' : 'idx-list'}>
+        {kids.map((c) => (
+          <li key={c.id}>
+            <button className="idx-link" onClick={() => onOpen(c.id)}>
+              <span className="idx-icon">{c.icon || '📄'}</span>{c.title}
+            </button>
+            {list(c.id, depth + 1)}
+          </li>
+        ))}
+      </ul>
+    );
+  };
+  return (
+    <nav className="page-index" aria-label="Index">
+      <div className="idx-head">
+        <span className="subpages-title">Index</span>
+        <span className="idx-count">{count} {count === 1 ? 'page' : 'pages'}</span>
+        <button className="btn small idx-add" onClick={onAdd}>＋ New subpage</button>
+      </div>
+      {list(page.id, 0)}
+    </nav>
   );
 }

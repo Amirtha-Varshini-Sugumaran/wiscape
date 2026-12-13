@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icons.jsx';
 import Menu from './Menu.jsx';
-import { MAIN, vaultOf, isSystemNotebook } from '../lib/vaults.js';
+import { vaultOf, isSystemNotebook } from '../lib/vaults.js';
 
 const ICON = import.meta.env.BASE_URL + 'icon.svg';
 
@@ -32,8 +32,10 @@ export function VaultSwitcher({ vaults, active, onPick, onManage, onClose }) {
 }
 
 /** Full vault manager: list of vaults on the left, create / import on the right. */
-export function VaultManager({ reg, notebooks, pages, active, onPick, onCreate, onImportAsVault, onRename, onRemove, onClose, sync }) {
-  const [step, setStep] = useState(null); // null | 'create' | 'import'
+export function VaultManager({ reg, notebooks, pages, active, onPick, onCreate, onImportAsVault, onRename, onDelete, onClose, sync, initialDelete }) {
+  const [step, setStep] = useState(initialDelete ? 'delete' : null); // null | 'create' | 'import' | 'delete'
+  const [doomed, setDoomed] = useState(() => reg.vaults.find((v) => v.id === initialDelete) || null);
+  const [typed, setTyped] = useState('');
   const [name, setName] = useState('');
   const [renaming, setRenaming] = useState(null);
 
@@ -99,7 +101,7 @@ export function VaultManager({ reg, notebooks, pages, active, onPick, onCreate, 
                 <Menu trigger={<Icon name="more" size={16} />} items={[
                   v.id !== active && { icon: '↗', label: 'Open vault', onClick: () => onPick(v.id) },
                   { icon: '✏️', label: 'Rename vault', onClick: () => setRenaming(v.id) },
-                  v.id !== MAIN && { icon: '🗑', label: 'Remove vault', danger: true, onClick: () => onRemove(v) },
+                  { icon: '🗑', label: 'Delete vault', danger: true, onClick: () => { setDoomed(v); setTyped(''); setStep('delete'); } },
                 ]} />
               </div>
             );
@@ -110,7 +112,31 @@ export function VaultManager({ reg, notebooks, pages, active, onPick, onCreate, 
           <div className="vm-brand">Wiscape</div>
           <div className="vm-ver">Your knowledge, in vaults</div>
 
-          {step ? (
+          {step === 'delete' && doomed ? (
+            reg.vaults.length <= 1 ? (
+              <div className="vm-card vm-form">
+                <div className="vm-row-title">“{doomed.name}” is your only vault</div>
+                <div className="vm-row-sub">Create another vault first, then you can delete this one.</div>
+                <div className="vm-actions"><button className="btn" onClick={() => setStep(null)}>Back</button>
+                  <button className="btn primary" onClick={() => setStep('create')}>Create new vault</button></div>
+              </div>
+            ) : (
+              <form className="vm-card vm-form vm-danger" onSubmit={async (e) => {
+                e.preventDefault();
+                if (typed.trim() !== doomed.name.trim()) return;
+                await onDelete(doomed); setStep(null); setDoomed(null);
+              }}>
+                <div className="vm-row-title">Delete “{doomed.name}”?</div>
+                <div className="vm-row-sub">This deletes the vault and its {(counts[doomed.id]?.notes || 0)} notes on every device. It can't be undone. Export a backup first (Settings → Files and links) if you might need them.</div>
+                <label className="vm-label" htmlFor="vault-del">Type <b>{doomed.name}</b> to confirm</label>
+                <input id="vault-del" className="text-in" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+                <div className="vm-actions">
+                  <button type="button" className="btn" onClick={() => { setStep(null); setDoomed(null); }}>Cancel</button>
+                  <button type="submit" className="btn danger" disabled={typed.trim() !== doomed.name.trim()}>Delete vault</button>
+                </div>
+              </form>
+            )
+          ) : step && step !== 'delete' ? (
             <form className="vm-card vm-form" onSubmit={submit}>
               <div className="vm-row-text">
                 <div className="vm-row-title">{step === 'import' ? 'Import notes as a new vault' : 'Create new vault'}</div>

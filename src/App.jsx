@@ -14,7 +14,7 @@ import Settings from './components/Settings.jsx';
 import GraphView from './components/Graph.jsx';
 import Icon from './components/Icons.jsx';
 import { setPendingJump, jumpTo } from './lib/jump.js';
-import { MAIN, findRegistry, parseRegistry, vaultOf, isSystemNotebook, setCurrentVault, createVault, renameVault, removeVault } from './lib/vaults.js';
+import { MAIN, findRegistry, parseRegistry, vaultOf, isSystemNotebook, setCurrentVault, createVault, renameVault, deleteVault } from './lib/vaults.js';
 import { VaultManager } from './components/Vaults.jsx';
 
 const ICON = import.meta.env.BASE_URL + 'icon.svg';
@@ -204,7 +204,7 @@ function Workspace({ userKey, email }) {
   const [settingsTab, setSettingsTab] = useState('general');
   const vaultKey = `wiscape:vault:${userKey}`;
   const [vault, setVault] = useState(() => localStorage.getItem(vaultKey) || MAIN);
-  const [showVaults, setShowVaults] = useState(false);
+  const [showVaults, setShowVaults] = useState(false); // false | true | { deleteId }
   const [importAfter, setImportAfter] = useState(false);
   const notebooksAll = useLiveQuery(() => db().notebooks.toArray(), [userKey]);
   const pagesAll = useLiveQuery(() => db().pages.toArray(), [userKey]);
@@ -213,7 +213,7 @@ function Workspace({ userKey, email }) {
     const { sysIds, page: regPage } = findRegistry(notebooksAll, pagesAll);
     return { ...parseRegistry(regPage, prefs.vaultName || 'Wiscape'), sysIds };
   }, [notebooksAll, pagesAll, prefs.vaultName]);
-  const activeVault = reg && reg.vaults.some((v) => v.id === vault) ? vault : MAIN;
+  const activeVault = !reg ? MAIN : reg.vaults.some((v) => v.id === vault) ? vault : (reg.vaults[0]?.id || MAIN);
   const vaultInfo = reg?.vaults.find((v) => v.id === activeVault);
   const vaultName = vaultInfo?.name || prefs.vaultName || 'Wiscape';
   setCurrentVault(activeVault, prefs.vaultName || 'Wiscape');
@@ -345,7 +345,6 @@ function Workspace({ userKey, email }) {
         <button className="rb" title="New note (Ctrl+N)" onClick={() => newNote()}><Icon name="note" /></button>
         <button className="rb" title="Import notes" onClick={() => setShowImport(true)}><Icon name="upload" /></button>
         <span className="rb-gap" />
-        <button className={`rb ${view === 'settings' ? 'on' : ''}`} title="Settings (Ctrl+,)" onClick={() => { setSettingsTab('general'); nav(view === 'settings' ? 'page' : 'settings'); }}><Icon name="settings" /></button>
       </nav>
       <Sidebar notebooks={notebooks} pages={pages} currentId={currentId} onOpen={open} footer={footer}
         view={view} onNav={(v, t) => { if (t) setSettingsTab(t); nav(v); }} onImport={() => { setShowImport(true); setNavOpen(false); }}
@@ -394,8 +393,8 @@ function Workspace({ userKey, email }) {
       {view === 'settings' && (
         <Settings theme={theme} setTheme={setTheme} look={look} setLook={setLook} prefs={prefs} setPref={setPref}
           mode={mode} setMode={setMode} sync={sync} email={email} initial={settingsTab}
-          onSignOut={signOut} onImport={() => setShowImport(true)} onClose={() => setView('page')} notebooks={notebooks} pages={pages}
-          vaultName={vaultName} onRenameVault={(n) => renameVault(activeVault, n, prefs.vaultName)} onManageVaults={() => { setView('page'); setShowVaults(true); }} />
+          onSignOut={signOut} onImport={() => { setView('page'); setShowImport(true); }} onClose={() => setView('page')} notebooks={notebooks} pages={pages}
+          vaultName={vaultName} onRenameVault={(n) => renameVault(activeVault, n, prefs.vaultName)} onManageVaults={() => { setView('page'); setShowVaults(true); }} onDeleteVault={() => { setView('page'); setShowVaults({ deleteId: activeVault }); }} />
       )}
       {showSwitcher && <QuickSwitcher pages={pages} notebooks={notebooks} onOpen={open} onClose={() => setShowSwitcher(false)} onCreate={(t) => newNote(t)} />}
       {showImport && <ImportDialog onClose={() => setShowImport(false)} onOpen={open} />}
@@ -404,10 +403,12 @@ function Workspace({ userKey, email }) {
           onClose={() => setShowVaults(false)}
           onPick={switchVault}
           onRename={(id, n) => renameVault(id, n, prefs.vaultName)}
-          onRemove={async (v) => {
-            if (!confirm(`Remove the vault "${v.name}"? Its notebooks move to the trash.`)) return;
-            if (v.id === activeVault) switchVault(MAIN);
-            await removeVault(v.id, prefs.vaultName);
+          initialDelete={showVaults?.deleteId}
+          onDelete={async (v) => {
+            const next = reg.vaults.find((x) => x.id !== v.id);
+            if (!next) return;
+            if (v.id === activeVault) { localStorage.setItem(vaultKey, next.id); setVault(next.id); setView('page'); }
+            await deleteVault(v.id, prefs.vaultName);
           }}
           onCreate={async (n) => { const id = await createVault(n, prefs.vaultName); if (id) switchVault(id); }}
           onImportAsVault={async (n) => { const id = await createVault(n, prefs.vaultName); if (id) { switchVault(id); setImportAfter(true); } }} />

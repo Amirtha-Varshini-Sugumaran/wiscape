@@ -17,7 +17,7 @@ export default defineConfig({
         name: 'Wiscape',
         short_name: 'Wiscape',
         description: 'Your landscape of wisdom — visual, linked notes.',
-        theme_color: '#0f1613',
+        theme_color: '#8b5cf6',
         background_color: '#0f1613',
         display: 'standalone',
         start_url: base,
