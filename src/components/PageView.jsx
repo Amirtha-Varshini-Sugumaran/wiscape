@@ -17,8 +17,9 @@ const MODES = [
 ];
 
 /** The page's headings; pick one to jump to it. */
-function Contents({ text, onJump }) {
+function Contents({ text, onJump, openSignal }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (openSignal) setOpen(true); }, [openSignal]);
   const ref = useRef(null);
   const items = useMemo(() => (open ? outlineOf(text) : []), [open, text]);
   useEffect(() => {
@@ -45,7 +46,9 @@ function Contents({ text, onJump }) {
   );
 }
 
-export default function PageView({ page, notebook, crumbs, children, onOpen, onWikiLink, mode, setMode, allPages, notebooks, nav }) {
+export default function PageView({ page, notebook, crumbs, children, onOpen, onWikiLink, mode, setMode, allPages, notebooks, nav, sync }) {
+  const [contentsSignal, setContentsSignal] = useState(0);
+  const [insertSignal, setInsertSignal] = useState(0);
   const [draft, setDraft] = useState(page.content);
   const [title, setTitle] = useState(page.title);
   const editorRef = useRef(null);
@@ -171,8 +174,8 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
           <span><span className="crumb-sep">/</span><span className="crumb here">{page.title}</span></span>
         </div>
         <div className="page-tools">
-          <Contents text={draft} onJump={jump} />
-          <InsertMenu onPick={insert} />
+          <Contents text={draft} onJump={jump} openSignal={contentsSignal} />
+          <span className={`insert-slot ${reading ? 'when-reading' : ''}`}><InsertMenu onPick={insert} openSignal={insertSignal} /></span>
           <div className="seg">
             {MODES.map((m) => (
               <button key={m.id} className={mode === m.id ? 'on' : ''} onClick={() => setMode(m.id)} title={m.label}>
@@ -186,6 +189,8 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
           </button>
           <span className="more-menu">
             <Menu trigger={<Icon name="more" />} items={[
+              { icon: '☰', label: 'Table of contents', onClick: () => setContentsSignal((n) => n + 1) },
+              { icon: '＋', label: 'Insert table, box, chart…', onClick: () => { if (reading) setMode('edit'); setInsertSignal((n) => n + 1); } },
               { icon: '👁', label: 'Reading view', onClick: () => setMode('read') },
               { icon: '✏️', label: 'Editing view', onClick: () => setMode('edit') },
               { icon: '◫', label: 'Split view', onClick: () => setMode('split') },
@@ -242,8 +247,11 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
         <button onClick={() => document.querySelector('.connections')?.scrollIntoView({ behavior: 'smooth' })}>
           {stats.backlinks} backlink{stats.backlinks === 1 ? '' : 's'}
         </button>
-        <span>{stats.words.toLocaleString()} words</span>
+        <span className="sb-words"><Icon name="book" size={15} />{stats.words.toLocaleString()} words</span>
         <span className="sb-chars">{stats.chars.toLocaleString()} characters</span>
+        <span className={`sb-sync sb-${sync?.state || 'idle'}`} title={{ synced: 'All changes saved to the cloud', syncing: 'Syncing…', offline: 'Offline — changes will sync later', error: 'Sync problem — will retry', local: 'Saved on this device only' }[sync?.state] || 'Ready'}>
+          <Icon name="sync" size={15} />
+        </span>
       </div>
       <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={onPickImages} />
     </div>

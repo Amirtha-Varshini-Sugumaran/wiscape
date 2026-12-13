@@ -23,6 +23,12 @@ const P = {
   split: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M12 4v16" /></>,
   link: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>,
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  chevron: <path d="m9 6 6 6-6 6" />,
+  chevronsUpDown: <path d="m7 15 5 5 5-5M7 9l5-5 5 5" />,
+  help: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.2-2.5 3.6M12 17.2v.1" /></>,
+  bookmark: <path d="M6 4h12v17l-6-4.5L6 21z" />,
+  sort: <><path d="M4 6h9M4 12h6M4 18h3" /><path d="M17 5v14M14 16l3 3 3-3" /></>,
+  sync: <><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12a8 8 0 0 1 14.3-4.9" /><path d="M18.5 3v4.2h-4.2M5.5 21v-4.2h4.2" /></>,
 };
 
 export default function Icon({ name, size = 18, className = '' }) {

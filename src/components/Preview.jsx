@@ -42,7 +42,7 @@ function FoldSection({ children }) {
 }
 
 const heading = (Tag) => function Heading({ node, children, ...rest }) {
-  return <Tag {...rest}><button type="button" className="fold-btn" aria-label="Fold or unfold this section" tabIndex={-1}>›</button>{children}</Tag>;
+  return <Tag {...rest}><button type="button" className="fold-btn" aria-label="Fold or unfold this section" tabIndex={-1}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg></button>{children}</Tag>;
 };
 const HEADINGS = { h1: heading('h1'), h2: heading('h2'), h3: heading('h3'), h4: heading('h4'), h5: heading('h5'), h6: heading('h6') };
 

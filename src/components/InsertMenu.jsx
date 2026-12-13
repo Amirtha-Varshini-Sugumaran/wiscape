@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { SNIPPETS } from '../lib/snippets.js';
 
-export default function InsertMenu({ onPick }) {
+export default function InsertMenu({ onPick, openSignal }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (openSignal) setOpen(true); }, [openSignal]);
   const [q, setQ] = useState('');
   const ref = useRef(null);
 

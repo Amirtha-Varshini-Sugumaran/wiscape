@@ -22,7 +22,7 @@ function useCollapsed() {
   return [set, toggle, setAll];
 }
 
-export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, view, onNav, onImport, onNewNote }) {
+export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, view, onNav, onImport, onNewNote, vaultName }) {
   const graphOpen = view !== 'page';
   const [collapsed, toggle, setAllCollapsed] = useCollapsed();
   const [editing, setEditing] = useState(null); // id being renamed
@@ -61,6 +61,16 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
     onOpen(p.id);
     setEditing(p.id);
   };
+
+  // Right-click (or long-press) a row to open its menu, like a desktop file list.
+  const openRowMenu = (e) => {
+    const btn = e.currentTarget.querySelector('.row-actions .menu > .icon-btn');
+    if (!btn) return;
+    e.preventDefault();
+    btn.click();
+  };
+  const [searching, setSearching] = useState(false);
+  const allCollapsed = liveNbs.length > 0 && liveNbs.every((n) => collapsed.has(n.id));
 
   const addNotebook = async () => {
     const nb = await createNotebook('New notebook', { color: COLORS[liveNbs.length % COLORS.length] });
@@ -104,10 +114,11 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
           onDrop={(e) => { e.preventDefault(); onDrop(p); }}
           onDragEnd={() => setDrag(null)}
           onClick={(e) => editing !== p.id && onOpen(p.id, { newTab: e.ctrlKey || e.metaKey })}
+          onContextMenu={openRowMenu}
           onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onOpen(p.id, { newTab: true }); } }}
         >
-          <button className={`caret ${kids.length ? '' : 'invisible'}`} onClick={(e) => { e.stopPropagation(); toggle(p.id); }}>
-            {isOpen ? '▾' : '▸'}
+          <button className={`caret ${kids.length ? '' : 'invisible'} ${isOpen ? 'open' : ''}`} onClick={(e) => { e.stopPropagation(); toggle(p.id); }}>
+            <Icon name="chevron" size={14} />
           </button>
           <span className="row-icon">{p.icon || '📄'}</span>
           {editing === p.id
@@ -136,15 +147,24 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
         <span className="brand-name">Wiscape</span>
       </div>
 
+      <div className="side-tabs">
+        <button className={`icon-btn ${!searching ? 'on' : ''}`} title="Files" onClick={() => { setSearching(false); setQuery(''); }}><Icon name="files" /></button>
+        <button className={`icon-btn ${searching ? 'on' : ''}`} title="Search" onClick={() => { setSearching(true); setTimeout(() => document.querySelector('.search input')?.focus(), 30); }}><Icon name="search" /></button>
+        <button className="icon-btn" title="Graph view" onClick={() => onNav('graph')}><Icon name="graph" /></button>
+      </div>
+
       <div className="explorer-bar">
         <button className="icon-btn" title="New note" onClick={onNewNote}><Icon name="edit" /></button>
         <button className="icon-btn" title="New notebook" onClick={addNotebook}><Icon name="folderPlus" /></button>
-        <button className="icon-btn" title="Collapse all" onClick={() => setAllCollapsed([...liveNbs.map((n) => n.id), ...live.map((p) => p.id)])}><Icon name="collapse" /></button>
-        <button className="icon-btn" title="Expand all" onClick={() => setAllCollapsed([])}><Icon name="expand" /></button>
+        <button className="icon-btn" title="Import notes" onClick={onImport}><Icon name="upload" /></button>
+        <button className="icon-btn" title={allCollapsed ? 'Expand all' : 'Collapse all'}
+          onClick={() => setAllCollapsed(allCollapsed ? [] : [...liveNbs.map((n) => n.id), ...live.map((p) => p.id)])}>
+          <Icon name={allCollapsed ? 'expand' : 'collapse'} />
+        </button>
       </div>
 
-      <div className="search">
-        <input placeholder="🔍 Search notes…" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <div className={`search ${searching ? 'searching' : ''}`}>
+        <input placeholder="Search notes…" value={query} onFocus={() => setSearching(true)} onChange={(e) => setQuery(e.target.value)} />
       </div>
 
       {!results && (
@@ -174,10 +194,11 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
                     className={`nb-row ${dropTop ? 'drop-inside' : ''}`}
                     style={{ '--nb': nb.color }}
                     onClick={() => toggle(nb.id)}
+                    onContextMenu={openRowMenu}
                     onDragOver={(e) => { if (!drag) return; e.preventDefault(); if (drag.over !== `nb:${nb.id}`) setDrag({ ...drag, over: `nb:${nb.id}`, zone: 'inside' }); }}
                     onDrop={async (e) => { e.preventDefault(); if (drag) { await movePage(drag.id, { notebookId: nb.id, parentId: null }); setDrag(null); } }}
                   >
-                    <span className="caret">{isOpen ? '▾' : '▸'}</span>
+                    <span className={`caret ${isOpen ? 'open' : ''}`}><Icon name="chevron" size={14} /></span>
                     <span className="row-icon">{nb.icon || '📓'}</span>
                     {editing === nb.id
                       ? <RenameInput value={nb.title} onDone={(t) => { setEditing(null); if (t) updateNotebook(nb.id, { title: t }); }} />
@@ -215,10 +236,10 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
         <button className="trash-btn" onClick={() => setShowTrash(true)}><span>🗑</span>Trash</button>
         <button className={`ribbon-dup ${view === 'settings' ? 'on' : ''}`} onClick={() => onNav('settings')}><span>⚙️</span>Settings</button>
         <div className="vault-bar">
-          <span className="vault-name">Wiscape</span>
-          <span className="vault-sync">{footer}</span>
-          <button className="icon-btn" title="Trash" onClick={() => setShowTrash(true)}><Icon name="trash" size={16} /></button>
-          <button className="icon-btn" title="Settings" onClick={() => onNav('settings')}><Icon name="settings" size={16} /></button>
+          <button className="vault-name" title="Vault settings" onClick={() => onNav('settings', 'general')}><Icon name="chevronsUpDown" size={14} /><span className="ellipsis">{vaultName || 'Wiscape'}</span></button>
+          <button className="icon-btn" title="Trash" onClick={() => setShowTrash(true)}><Icon name="trash" size={17} /></button>
+          <button className="icon-btn" title="Help and shortcuts" onClick={() => onNav('settings', 'hotkeys')}><Icon name="help" size={17} /></button>
+          <button className="icon-btn" title="Settings" onClick={() => onNav('settings')}><Icon name="settings" size={17} /></button>
         </div>
         <div className="side-status">{footer}</div>
       </nav>

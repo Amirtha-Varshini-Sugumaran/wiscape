@@ -44,6 +44,69 @@ function useLook() {
   return [look, setLook];
 }
 
+// Appearance and editor preferences, saved on this device.
+const PREF_DEFAULTS = { accent: '', fontSize: 16, uiFont: '', textFont: '', monoFont: '', readable: true, inlineTitle: true, vaultName: 'Wiscape', newNoteIn: 'current' };
+function usePrefs() {
+  const [prefs, setPrefs] = useState(() => {
+    try { return { ...PREF_DEFAULTS, ...JSON.parse(localStorage.getItem('wiscape:prefs') || '{}') }; } catch { return PREF_DEFAULTS; }
+  });
+  useEffect(() => {
+    localStorage.setItem('wiscape:prefs', JSON.stringify(prefs));
+    const r = document.documentElement;
+    const set = (k, v, flag) => {
+      if (v) { r.style.setProperty(k, v); if (flag) r.dataset[flag] = '1'; }
+      else { r.style.removeProperty(k); if (flag) delete r.dataset[flag]; }
+    };
+    set('--accent', prefs.accent);
+    set('--accent-soft', prefs.accent && `color-mix(in srgb, ${prefs.accent} 16%, transparent)`);
+    set('--font', prefs.uiFont && `${prefs.uiFont}, system-ui, sans-serif`);
+    set('--text-font', prefs.textFont && `${prefs.textFont}, system-ui, sans-serif`, 'textfont');
+    set('--mono', prefs.monoFont && `${prefs.monoFont}, ui-monospace, monospace`);
+    set('--md-size', prefs.fontSize !== 16 && `${prefs.fontSize}px`, 'mdsize');
+    if (prefs.readable) delete r.dataset.wide; else r.dataset.wide = '1';
+    if (prefs.inlineTitle) delete r.dataset.notitle; else r.dataset.notitle = '1';
+    document.title = prefs.vaultName || 'Wiscape';
+  }, [prefs]);
+  return [prefs, (k, v) => setPrefs((p) => ({ ...p, [k]: v }))];
+}
+
+/** Ctrl+O: type part of a note's name and press Enter to open it. */
+function QuickSwitcher({ pages, notebooks, onOpen, onClose, onCreate }) {
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState(0);
+  const nbName = useMemo(() => Object.fromEntries(notebooks.map((n) => [n.id, n.title])), [notebooks]);
+  const list = useMemo(() => {
+    const live = pages.filter((p) => !p.deleted);
+    const t = q.trim().toLowerCase();
+    const hits = t ? live.filter((p) => p.title.toLowerCase().includes(t)) : [...live].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+    return hits.slice(0, 40);
+  }, [q, pages]);
+  useEffect(() => setSel(0), [q]);
+  const pick = (p) => { onOpen(p.id); onClose(); };
+  return (
+    <div className="qs-back" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="qs" role="dialog" aria-label="Go to note">
+        <input autoFocus className="qs-input" placeholder="Find or create a note…" value={q} onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onClose();
+            if (e.key === 'ArrowDown') { e.preventDefault(); setSel((i) => Math.min(i + 1, list.length - 1)); }
+            if (e.key === 'ArrowUp') { e.preventDefault(); setSel((i) => Math.max(i - 1, 0)); }
+            if (e.key === 'Enter') { if (list[sel]) pick(list[sel]); else if (q.trim()) { onCreate(q.trim()); onClose(); } }
+          }} />
+        <div className="qs-list">
+          {list.map((p, i) => (
+            <button key={p.id} className={`qs-item ${i === sel ? 'on' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => pick(p)}>
+              <span className="qs-title">{p.title}</span><span className="qs-path">{nbName[p.notebook_id]}</span>
+            </button>
+          ))}
+          {!list.length && q.trim() && <div className="qs-empty">No note called “{q.trim()}”. Press Enter to create it.</div>}
+        </div>
+        <div className="qs-foot"><span><kbd>↑↓</kbd> to move</span><span><kbd>Enter</kbd> to open</span><span><kbd>Esc</kbd> to close</span></div>
+      </div>
+    </div>
+  );
+}
+
 // Open tabs and back/forward history, like a browser.
 function useTabs(userKey) {
   const key = `wiscape:tabs:${userKey}`;
@@ -131,6 +194,9 @@ function Workspace({ userKey, email }) {
 
   const [theme, setTheme] = useTheme();
   const [look, setLook] = useLook();
+  const [prefs, setPref] = usePrefs();
+  const [showSwitcher, setShowSwitcher] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('general');
   const tabs = useTabs(userKey);
   const currentId = tabs.currentId;
   const [sideHidden, setSideHidden] = useState(() => localStorage.getItem('wiscape:side-hidden') === '1');
@@ -204,15 +270,32 @@ function Workspace({ userKey, email }) {
     await supabase.auth.signOut();
   };
 
+  // Keyboard shortcuts, like a desktop notes app.
+  const keyRef = useRef({});
+  keyRef.current = { newNote: () => newNote(), mode, setMode };
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'o') { e.preventDefault(); setShowSwitcher(true); }
+      else if (k === 'n' && !e.shiftKey) { e.preventDefault(); keyRef.current.newNote(); }
+      else if (k === 'e') { e.preventDefault(); const { mode: m, setMode: sm } = keyRef.current; sm(m === 'read' ? 'edit' : 'read'); }
+      else if (k === ',') { e.preventDefault(); setSettingsTab('general'); setView('settings'); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   if (!notebooks || !pages) return <div className="splash"><img src={ICON} alt="" /></div>;
 
   const footer = <SyncBadge sync={sync} />;
-  const newNote = async () => {
+  const newNote = async (title) => {
     const live = notebooks.filter((n) => !n.deleted).sort((a, b) => a.position - b.position);
-    const nbId = page?.notebook_id || live[0]?.id || (await createNotebook('My notes')).id;
-    const p = await createPage(nbId, null);
+    const nbId = (prefs.newNoteIn === 'current' && page?.notebook_id) || live[0]?.id || (await createNotebook('My notes')).id;
+    const p = await createPage(nbId, null, typeof title === 'string' ? title : 'Untitled');
     open(p.id);
   };
+  const closeCurrentTab = () => tabs.close(tabs.active);
   const focusSearch = () => {
     if (sideHidden) toggleSide();
     setNavOpen(true);
@@ -230,13 +313,15 @@ function Workspace({ userKey, email }) {
         <button className="rb" title={sideHidden ? 'Show file list' : 'Hide file list'} onClick={toggleSide}><Icon name="sidebar" /></button>
         <button className="rb" title="Search" onClick={focusSearch}><Icon name="search" /></button>
         <button className={`rb ${view === 'graph' ? 'on' : ''}`} title="Graph view" onClick={() => nav(view === 'graph' ? 'page' : 'graph')}><Icon name="graph" /></button>
-        <button className="rb" title="New note" onClick={newNote}><Icon name="note" /></button>
+        <button className="rb" title="Quick switcher (Ctrl+O)" onClick={() => setShowSwitcher(true)}><Icon name="files" /></button>
+        <button className="rb" title="New note (Ctrl+N)" onClick={() => newNote()}><Icon name="note" /></button>
         <button className="rb" title="Import notes" onClick={() => setShowImport(true)}><Icon name="upload" /></button>
         <span className="rb-gap" />
-        <button className={`rb ${view === 'settings' ? 'on' : ''}`} title="Settings" onClick={() => nav(view === 'settings' ? 'page' : 'settings')}><Icon name="settings" /></button>
+        <button className={`rb ${view === 'settings' ? 'on' : ''}`} title="Settings (Ctrl+,)" onClick={() => { setSettingsTab('general'); nav(view === 'settings' ? 'page' : 'settings'); }}><Icon name="settings" /></button>
       </nav>
       <Sidebar notebooks={notebooks} pages={pages} currentId={currentId} onOpen={open} footer={footer}
-        view={view} onNav={nav} onImport={() => { setShowImport(true); setNavOpen(false); }} onNewNote={newNote} />
+        view={view} onNav={(v, t) => { if (t) setSettingsTab(t); nav(v); }} onImport={() => { setShowImport(true); setNavOpen(false); }}
+        onNewNote={() => newNote()} vaultName={prefs.vaultName} />
       <main className="main">
         <div className="tabbar" role="tablist">
           {tabs.tabs.map((id, i) => {
@@ -257,29 +342,32 @@ function Workspace({ userKey, email }) {
         <div className="mobile-bar">
           <button className="icon-btn big" onClick={() => setNavOpen(true)} aria-label="Open file list"><Icon name="menu" size={20} /></button>
           <span className="mobile-title ellipsis">{titles[view] || (page ? `${page.icon || '📄'} ${page.title}` : 'Wiscape')}</span>
-          <button className="icon-btn big" onClick={() => nav(view === 'settings' ? 'page' : 'settings')} aria-label="Settings"><Icon name="settings" size={19} /></button>
+          <button className="icon-btn big" onClick={() => { setSettingsTab('general'); nav(view === 'settings' ? 'page' : 'settings'); }} aria-label="Settings"><Icon name="settings" size={19} /></button>
         </div>
         {view === 'graph' ? (
           <GraphView pages={pages} notebooks={notebooks} currentId={currentId} onOpen={open} />
-        ) : view === 'settings' ? (
-          <Settings theme={theme} setTheme={setTheme} look={look} setLook={setLook} mode={mode} setMode={setMode} sync={sync} email={email}
-            onSignOut={signOut} onImport={() => setShowImport(true)} notebooks={notebooks} pages={pages} />
         ) : page ? (
           <PageView key={page.id} page={page} notebook={notebook} crumbs={crumbs} children={kids}
             onOpen={open} onWikiLink={onWikiLink} mode={mode} setMode={setMode} allPages={pages} notebooks={notebooks}
-            nav={{ canBack: tabs.canBack, canFwd: tabs.canFwd, back: () => goHistory(-1), fwd: () => goHistory(1) }} />
+            sync={sync} nav={{ canBack: tabs.canBack, canFwd: tabs.canFwd, back: () => goHistory(-1), fwd: () => goHistory(1) }} />
         ) : (
           <div className="nothing">
-            <img src={ICON} alt="" />
-            <h2>Pick a page</h2>
-            <p className="muted">Choose a page from the file list, or start a new note.</p>
-            <div className="nothing-actions">
-              <button className="btn primary" onClick={newNote}>New note</button>
-              <button className="btn mobile-only" onClick={() => setNavOpen(true)}>Open notebooks</button>
+            <div className="empty-title">No file is open</div>
+            <div className="empty-actions">
+              <button className="empty-link" onClick={() => newNote()}>Create new note <kbd>Ctrl + N</kbd></button>
+              <button className="empty-link" onClick={() => setShowSwitcher(true)}>Go to file <kbd>Ctrl + O</kbd></button>
+              <button className="empty-link mobile-only" onClick={() => setNavOpen(true)}>Open file list</button>
+              {tabs.tabs.length > 1 && <button className="empty-link" onClick={closeCurrentTab}>Close</button>}
             </div>
           </div>
         )}
       </main>
+      {view === 'settings' && (
+        <Settings theme={theme} setTheme={setTheme} look={look} setLook={setLook} prefs={prefs} setPref={setPref}
+          mode={mode} setMode={setMode} sync={sync} email={email} initial={settingsTab}
+          onSignOut={signOut} onImport={() => setShowImport(true)} onClose={() => setView('page')} notebooks={notebooks} pages={pages} />
+      )}
+      {showSwitcher && <QuickSwitcher pages={pages} notebooks={notebooks} onOpen={open} onClose={() => setShowSwitcher(false)} onCreate={(t) => newNote(t)} />}
       {showImport && <ImportDialog onClose={() => setShowImport(false)} onOpen={open} />}
     </div>
   );
