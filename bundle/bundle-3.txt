@@ -1,0 +1,677 @@
+@@@WISCAPE-FILE src/lib/actions.js
+import { db } from './db.js';
+import { scheduleSync } from './sync.js';
+
+export const uid = () => crypto.randomUUID();
+const now = () => new Date().toISOString();
+
+async function nextPosition(table, filter) {
+  const rows = await db()[table].filter((r) => !r.deleted && filter(r)).toArray();
+  return rows.reduce((m, r) => Math.max(m, r.position || 0), 0) + 1;
+}
+
+// ---------- notebooks ----------
+export async function createNotebook(title = 'New notebook', extra = {}) {
+  const t = now();
+  const nb = {
+    id: uid(), title, icon: '📓', color: '#7c5cff',
+    position: await nextPosition('notebooks', () => true),
+    deleted: 0, dirty: 1, created_at: t, updated_at: t, ...extra,
+  };
+  await db().notebooks.put(nb);
+  scheduleSync();
+  return nb;
+}
+
+export async function updateNotebook(id, patch) {
+  await db().notebooks.update(id, { ...patch, updated_at: now(), dirty: 1 });
+  scheduleSync();
+}
+
+export async function deleteNotebook(id) {
+  await updateNotebook(id, { deleted: 1 });
+}
+
+export async function restoreNotebook(id) {
+  await updateNotebook(id, { deleted: 0 });
+}
+
+// ---------- pages ----------
+export async function createPage(notebookId, parentId = null, title = 'Untitled', extra = {}) {
+  const t = now();
+  const page = {
+    id: uid(), notebook_id: notebookId, parent_id: parentId, title, icon: '📄', content: '',
+    position: await nextPosition('pages', (p) => p.notebook_id === notebookId && (p.parent_id || null) === parentId),
+    deleted: 0, dirty: 1, created_at: t, updated_at: t, ...extra,
+  };
+  await db().pages.put(page);
+  scheduleSync();
+  return page;
+}
+
+export async function updatePage(id, patch) {
+  await db().pages.update(id, { ...patch, updated_at: now(), dirty: 1 });
+  scheduleSync(patch.content !== undefined ? 2500 : 1000);
+}
+
+/** All descendant ids of a page (children, grandchildren, ...). */
+export async function descendantIds(id) {
+  const all = await db().pages.toArray();
+  const out = [];
+  const walk = (pid) => {
+    for (const p of all) if (p.parent_id === pid) { out.push(p.id); walk(p.id); }
+  };
+  walk(id);
+  return out;
+}
+
+export async function deletePage(id) {
+  const ids = [id, ...(await descendantIds(id))];
+  const t = now();
+  await db().pages.where('id').anyOf(ids).modify({ deleted: 1, updated_at: t, dirty: 1 });
+  scheduleSync();
+}
+
+export async function restorePage(id) {
+  const ids = [id, ...(await descendantIds(id))];
+  const t = now();
+  await db().pages.where('id').anyOf(ids).modify({ deleted: 0, updated_at: t, dirty: 1 });
+  // If its parent is in the trash, bring it back at the top level instead.
+  const page = await db().pages.get(id);
+  const parent = page.parent_id && (await db().pages.get(page.parent_id));
+  if (page.parent_id && (!parent || parent.deleted)) await db().pages.update(id, { parent_id: null });
+  const nb = await db().notebooks.get(page.notebook_id);
+  if (nb && nb.deleted) await restoreNotebook(nb.id);
+  scheduleSync();
+}
+
+/**
+ * Move a page somewhere else: into another page (as a subpage), to the top
+ * level of a notebook, and/or to a new position among its siblings.
+ */
+export async function movePage(id, { notebookId, parentId = null, position }) {
+  if (parentId === id) return false;
+  const desc = await descendantIds(id);
+  if (parentId && desc.includes(parentId)) return false; // can't move into itself
+  const t = now();
+  const pos = position ?? (await nextPosition('pages', (p) => p.notebook_id === notebookId && (p.parent_id || null) === parentId));
+  await db().pages.update(id, { notebook_id: notebookId, parent_id: parentId, position: pos, updated_at: t, dirty: 1 });
+  if (desc.length) {
+    await db().pages.where('id').anyOf(desc).modify({ notebook_id: notebookId, updated_at: t, dirty: 1 });
+  }
+  scheduleSync();
+  return true;
+}
+
+/** Position halfway between two siblings, for drag-and-drop reordering. */
+export function between(a, b) {
+  if (a == null && b == null) return 1;
+  if (a == null) return b - 1;
+  if (b == null) return a + 1;
+  return (a + b) / 2;
+}
+@@@WISCAPE-FILE src/lib/attachments.js
+import { supabase } from './supabase.js';
+import { db } from './db.js';
+import { scheduleSync } from './sync.js';
+
+// Images are written in notes as  ![name](attachment:<path>)
+// The file itself is kept in this device's cache (so it works offline)
+// and uploaded to your private Supabase storage when online.
+
+let userKey = 'local';
+export function setAttachmentUser(key) { userKey = key; }
+
+const safe = (name) => name.replace(/[^\w.\- ]+/g, '_').replace(/\s+/g, '_').slice(-80) || 'file';
+
+export async function saveAttachment(fileOrBlob, name) {
+  const fname = safe(name || fileOrBlob.name || `image-${Date.now()}.png`);
+  const path = `${userKey}/${crypto.randomUUID().slice(0, 8)}-${fname}`;
+  await db().files.put({ path, blob: fileOrBlob, pending: supabase ? 1 : 0, name: fname });
+  scheduleSync(500);
+  return { path, name: fname, markdown: `![${fname}](attachment:${path})` };
+}
+
+const urlCache = new Map();
+
+/** Turn attachment:<path> into a URL the browser can show. */
+export async function resolveAttachment(path) {
+  if (urlCache.has(path)) return urlCache.get(path);
+  let row = await db().files.get(path);
+  if (!row && supabase && navigator.onLine) {
+    const { data, error } = await supabase.storage.from('attachments').download(path);
+    if (!error && data) {
+      row = { path, blob: data, pending: 0, name: path.split('/').pop() };
+      await db().files.put(row);
+    }
+  }
+  if (!row) return null;
+  const url = URL.createObjectURL(row.blob);
+  urlCache.set(path, url);
+  return url;
+}
+
+export async function getAttachmentBlob(path) {
+  const row = await db().files.get(path);
+  if (row) return row.blob;
+  if (supabase && navigator.onLine) {
+    const { data } = await supabase.storage.from('attachments').download(path);
+    return data || null;
+  }
+  return null;
+}
+@@@WISCAPE-FILE src/lib/db.js
+import Dexie from 'dexie';
+
+// One local database per signed-in user, so two people sharing a device
+// never see each other's notes. This is what makes Wiscape work offline.
+let current = null;
+
+export function openDb(userKey) {
+  const name = `wiscape-${userKey}`;
+  if (current && current.name === name) return current;
+  if (current) current.close();
+  const db = new Dexie(name);
+  db.version(1).stores({
+    notebooks: 'id, updated_at, dirty, deleted',
+    pages: 'id, notebook_id, parent_id, updated_at, dirty, deleted',
+    // Images: cached for offline viewing; pending=1 means not uploaded yet.
+    files: 'path, pending',
+    meta: 'key',
+  });
+  current = db;
+  return db;
+}
+
+export function db() {
+  if (!current) throw new Error('Database not opened');
+  return current;
+}
+
+export async function getMeta(key, fallback = null) {
+  const row = await db().meta.get(key);
+  return row ? row.value : fallback;
+}
+
+export async function setMeta(key, value) {
+  await db().meta.put({ key, value });
+}
+@@@WISCAPE-FILE src/lib/exporter.js
+import JSZip from 'jszip';
+import { db } from './db.js';
+import { getAttachmentBlob } from './attachments.js';
+
+// Exports everything as plain Markdown files + images, in a folder layout
+// Obsidian can open directly as a vault. Also includes a full JSON backup.
+
+const safe = (s) => (s || 'Untitled').replace(/[\\/:*?"<>|#^[\]]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Untitled';
+
+export async function exportAll(onProgress = () => {}) {
+  const notebooks = (await db().notebooks.toArray()).filter((n) => !n.deleted).sort((a, b) => a.position - b.position);
+  const allPages = await db().pages.toArray();
+  const pages = allPages.filter((p) => !p.deleted);
+  const zip = new JSZip();
+  const root = zip.folder('Wiscape');
+  const attachments = new Map(); // storage path → file name in export
+  const usedAttachmentNames = new Set();
+
+  const children = new Map();
+  for (const p of pages) {
+    const key = p.parent_id ? `p:${p.parent_id}` : `n:${p.notebook_id}`;
+    if (!children.has(key)) children.set(key, []);
+    children.get(key).push(p);
+  }
+
+  const attName = (path) => {
+    if (attachments.has(path)) return attachments.get(path);
+    let name = path.split('/').pop().replace(/^[0-9a-f]{8}-/, '');
+    let n = name; let i = 1;
+    while (usedAttachmentNames.has(n)) n = name.replace(/(\.\w+)?$/, `-${i++}$1`);
+    usedAttachmentNames.add(n);
+    attachments.set(path, n);
+    return n;
+  };
+
+  const rewrite = (text, depth) => text.replace(/\]\(attachment:([^)\s]+)\)/g, (m, path) =>
+    `](${'../'.repeat(depth)}attachments/${encodeURI(attName(path))})`);
+
+  let count = 0;
+  const writeLevel = (key, dirParts) => {
+    const used = new Set();
+    for (const p of (children.get(key) || []).sort((a, b) => a.position - b.position)) {
+      let name = safe(p.title); let i = 2;
+      while (used.has(name.toLowerCase())) name = `${safe(p.title)} ${i++}`;
+      used.add(name.toLowerCase());
+      const depth = dirParts.length; // levels up to the Wiscape folder
+      root.file([...dirParts, `${name}.md`].join('/'), rewrite(p.content || '', depth));
+      onProgress(`Notes ${++count}/${pages.length}`);
+      if (children.has(`p:${p.id}`)) writeLevel(`p:${p.id}`, [...dirParts, name]);
+    }
+  };
+
+  const usedNb = new Set();
+  for (const nb of notebooks) {
+    let name = safe(nb.title); let i = 2;
+    while (usedNb.has(name.toLowerCase())) name = `${safe(nb.title)} ${i++}`;
+    usedNb.add(name.toLowerCase());
+    root.folder(name);
+    writeLevel(`n:${nb.id}`, [name]);
+  }
+
+  let done = 0;
+  for (const [path, name] of attachments) {
+    const blob = await getAttachmentBlob(path);
+    if (blob) root.file(`attachments/${name}`, blob);
+    onProgress(`Images ${++done}/${attachments.size}`);
+  }
+
+  root.file('wiscape-backup.json', JSON.stringify({
+    app: 'Wiscape', version: 1, exported_at: new Date().toISOString(),
+    notebooks: await db().notebooks.toArray(), pages: allPages,
+  }, null, 2));
+  root.file('README.txt',
+    'Your Wiscape notes.\n\n' +
+    '- Each notebook is a folder; subpages are inside a folder named after their page.\n' +
+    '- Open the "Wiscape" folder in Obsidian (Open folder as vault) or any text editor.\n' +
+    '- Images are in the "attachments" folder.\n' +
+    '- wiscape-backup.json is a complete copy of everything, including the trash.\n');
+
+  onProgress('Zipping…');
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `Wiscape-export-${new Date().toISOString().slice(0, 10)}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  return { notebooks: notebooks.length, pages: pages.length, images: attachments.size };
+}
+@@@WISCAPE-FILE src/lib/importer.js
+import JSZip from 'jszip';
+import { db } from './db.js';
+import { uid } from './actions.js';
+import { saveAttachment } from './attachments.js';
+import { scheduleSync } from './sync.js';
+
+// Imports an Obsidian vault, a Notion "Markdown & CSV" export, or plain
+// .md/.txt files. Folders become notebooks, subfolders become subpages.
+
+const NOTE_EXT = /\.(md|markdown|txt)$/i;
+const FILE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf)$/i;
+const SKIP = /(^|\/)(\.obsidian|\.trash|\.git|__MACOSX|node_modules)(\/|$)|(^|\/)\.[^/]+$/;
+const NOTION_ID = /\s+[0-9a-f]{32}$/i;
+
+const cleanName = (name) => name.replace(NOTE_EXT, '').replace(NOTION_ID, '').trim() || 'Untitled';
+const base = (p) => p.split('/').pop();
+
+/** Turn a picked file list (zip, folder or single files) into {path, blob} entries. */
+export async function collectEntries(fileList) {
+  const entries = [];
+  for (const f of fileList) {
+    if (/\.zip$/i.test(f.name)) {
+      const zip = await JSZip.loadAsync(f);
+      const files = Object.values(zip.files).filter((z) => !z.dir);
+      for (const z of files) {
+        // Notion sometimes nests a zip inside the zip.
+        if (/\.zip$/i.test(z.name)) {
+          const inner = new File([await z.async('blob')], base(z.name));
+          entries.push(...(await collectEntries([inner])));
+        } else {
+          entries.push({ path: z.name, blob: () => z.async('blob'), text: () => z.async('string') });
+        }
+      }
+    } else {
+      const path = f.webkitRelativePath || f.name;
+      entries.push({ path, blob: async () => f, text: () => f.text() });
+    }
+  }
+  return entries.filter((e) => !SKIP.test(e.path) && (NOTE_EXT.test(e.path) || FILE_EXT.test(e.path)));
+}
+
+export async function importEntries(entries, { fallbackName = 'Imported notes', onProgress = () => {} } = {}) {
+  if (!entries.length) throw new Error('No notes (.md) or images found in what you picked.');
+
+  // Strip a shared top folder (the vault folder) and use it as a name hint.
+  let paths = entries.map((e) => e.path.replace(/\\/g, '/').replace(/^\/+/, ''));
+  let rootName = fallbackName;
+  const firsts = new Set(paths.map((p) => p.split('/')[0]));
+  if (firsts.size === 1 && paths.every((p) => p.includes('/'))) {
+    rootName = cleanName([...firsts][0]);
+    paths = paths.map((p) => p.split('/').slice(1).join('/'));
+  }
+  entries = entries.map((e, i) => ({ ...e, rel: paths[i] }));
+
+  // 1) Attachments first, so notes can point at them.
+  const byName = new Map();
+  const byPath = new Map();
+  const files = entries.filter((e) => FILE_EXT.test(e.rel));
+  let done = 0;
+  for (const f of files) {
+    const saved = await saveAttachment(await f.blob(), base(f.rel));
+    byName.set(base(f.rel).toLowerCase(), saved.path);
+    byPath.set(f.rel.toLowerCase(), saved.path);
+    onProgress(`Images ${++done}/${files.length}`);
+  }
+  const findFile = (ref) => {
+    const r = decodeURIComponent(ref.split('#')[0].split('?')[0]).replace(/^\.?\//, '');
+    return byPath.get(r.toLowerCase()) || byName.get(base(r).toLowerCase());
+  };
+
+  // 2) Build a folder tree of notes.
+  const notes = entries.filter((e) => NOTE_EXT.test(e.rel));
+  const tree = { dirs: new Map(), notes: [] };
+  for (const n of notes) {
+    const parts = n.rel.split('/');
+    let node = tree;
+    for (const d of parts.slice(0, -1)) {
+      if (!node.dirs.has(d)) node.dirs.set(d, { dirs: new Map(), notes: [] });
+      node = node.dirs.get(d);
+    }
+    node.notes.push(n);
+  }
+
+  const t = new Date().toISOString();
+  const outNotebooks = [];
+  const outPages = [];
+  let pos = Date.now() / 1e10;
+  let count = 0;
+
+  const rewrite = (text) => text
+    // ![[image.png|300]]
+    .replace(/!\[\[([^\]|]+?)(?:\|([^\]]*))?\]\]/g, (m, target, size) => {
+      const p = FILE_EXT.test(target) && findFile(target);
+      if (p) return `![${base(target)}${size ? '|' + size : ''}](attachment:${p})`;
+      return `[[${cleanName(base(target))}]]`;
+    })
+    // ![alt](relative/path.png)
+    .replace(/!\[([^\]]*)\]\(<?([^)\s>]+)>?\)/g, (m, alt, url) => {
+      if (/^(https?:|data:|attachment:)/i.test(url)) return m;
+      const p = findFile(url);
+      return p ? `![${alt || base(decodeURIComponent(url))}](attachment:${p})` : m;
+    })
+    // [Title](Other%20note%20abc123.md)  →  [[Other note]]
+    .replace(/(?<!!)\[([^\]]+)\]\(<?([^)>]+?\.md)>?\)/gi, (m, label, url) => {
+      if (/^https?:/i.test(url)) return m;
+      const target = cleanName(base(decodeURIComponent(url)));
+      return label.trim() === target ? `[[${target}]]` : `[[${target}|${label}]]`;
+    });
+
+  const stripFrontTitle = (text, title) => text.replace(new RegExp(`^#\\s+${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\n`), '');
+
+  async function addDir(node, notebookId, parentId) {
+    const used = new Set();
+    // Notes in this folder
+    for (const n of node.notes.sort((a, b) => a.rel.localeCompare(b.rel))) {
+      const title = cleanName(base(n.rel));
+      const id = uid();
+      let content = rewrite(await n.text());
+      content = stripFrontTitle(content, title);
+      outPages.push({ id, notebook_id: notebookId, parent_id: parentId, title, icon: '📄', content, position: pos++, deleted: 0, dirty: 1, created_at: t, updated_at: t });
+      onProgress(`Notes ${++count}/${notes.length}`);
+      // Notion / Obsidian "folder note": X.md next to folder X/ → folder is its subpages
+      const dirName = base(n.rel).replace(NOTE_EXT, '');
+      if (node.dirs.has(dirName)) {
+        used.add(dirName);
+        await addDir(node.dirs.get(dirName), notebookId, id);
+      }
+    }
+    // Remaining folders become pages that hold their contents
+    for (const [name, child] of [...node.dirs.entries()].sort()) {
+      if (used.has(name)) continue;
+      const id = uid();
+      outPages.push({ id, notebook_id: notebookId, parent_id: parentId, title: cleanName(name), icon: '📁', content: '', position: pos++, deleted: 0, dirty: 1, created_at: t, updated_at: t });
+      await addDir(child, notebookId, id);
+    }
+  }
+
+  const makeNotebook = (title) => {
+    const nb = { id: uid(), title, icon: '📓', color: '#7c5cff', position: pos++, deleted: 0, dirty: 1, created_at: t, updated_at: t };
+    outNotebooks.push(nb);
+    return nb;
+  };
+
+  // Top-level folders → notebooks; loose top-level notes → one notebook.
+  if (tree.notes.length) {
+    const nb = makeNotebook(rootName);
+    await addDir({ dirs: new Map(), notes: tree.notes }, nb.id, null);
+  }
+  for (const [name, child] of [...tree.dirs.entries()].sort()) {
+    // A top folder with only a folder-note sibling at root is already handled.
+    const nb = makeNotebook(cleanName(name));
+    await addDir(child, nb.id, null);
+  }
+
+  // Remove empty folder pages (e.g. folders that held only images).
+  const hasKids = new Set(outPages.map((p) => p.parent_id));
+  const keep = outPages.filter((p) => p.icon !== '📁' || hasKids.has(p.id));
+
+  await db().transaction('rw', db().notebooks, db().pages, async () => {
+    await db().notebooks.bulkPut(outNotebooks);
+    await db().pages.bulkPut(keep);
+  });
+  scheduleSync(300);
+  return { notebooks: outNotebooks.length, pages: keep.filter((p) => p.icon !== '📁').length, images: files.length, firstPage: keep[0]?.id };
+}
+@@@WISCAPE-FILE src/lib/markdown.js
+import { visit, SKIP } from 'unist-util-visit';
+
+// ---------------------------------------------------------------------------
+// Callout boxes, Obsidian syntax:
+//   > [!important] Optional title
+//   > Body text
+// Collapsible:  [!tip]-  (closed)  or  [!tip]+  (open)
+// Custom:       [!exam|#e91e63 🎓] My exam box
+// ---------------------------------------------------------------------------
+const ALIASES = {
+  note: 'note', info: 'info', todo: 'todo',
+  abstract: 'abstract', summary: 'abstract', tldr: 'abstract',
+  tip: 'tip', hint: 'tip', important: 'important',
+  success: 'success', check: 'success', done: 'success',
+  question: 'question', help: 'question', faq: 'question',
+  warning: 'warning', caution: 'warning', attention: 'warning',
+  failure: 'failure', fail: 'failure', missing: 'failure',
+  danger: 'danger', error: 'danger', bug: 'bug',
+  example: 'example', quote: 'quote', cite: 'quote',
+};
+
+const HEAD = /^\[!([\w-]+)(?:\|([^\]]*))?\]([+-])?[ \t]*/;
+
+export function remarkCallouts() {
+  return (tree) => {
+    visit(tree, 'blockquote', (node) => {
+      const p = node.children[0];
+      if (!p || p.type !== 'paragraph') return;
+      const first = p.children[0];
+      if (!first || first.type !== 'text') return;
+      const m = first.value.match(HEAD);
+      if (!m) return;
+
+      const rawType = m[1].toLowerCase();
+      const type = ALIASES[rawType] || 'custom';
+      const fold = m[3] || '';
+      const meta = (m[2] || '').trim();
+
+      // Split the first paragraph into the title line and the body.
+      const titleNodes = [];
+      const bodyInline = [];
+      let inTitle = true;
+      const rest = [{ ...first, value: first.value.slice(m[0].length) }, ...p.children.slice(1)];
+      for (const child of rest) {
+        if (!inTitle) { bodyInline.push(child); continue; }
+        if (child.type === 'text' && child.value.includes('\n')) {
+          const i = child.value.indexOf('\n');
+          if (i > 0) titleNodes.push({ type: 'text', value: child.value.slice(0, i) });
+          const after = child.value.slice(i + 1);
+          if (after) bodyInline.push({ type: 'text', value: after });
+          inTitle = false;
+        } else if (child.type === 'break') {
+          inTitle = false;
+        } else {
+          titleNodes.push(child);
+        }
+      }
+      const hasTitle = titleNodes.some((n) => n.type !== 'text' || n.value.trim());
+      const defaultTitle = rawType.charAt(0).toUpperCase() + rawType.slice(1);
+
+      const body = [];
+      if (bodyInline.length) body.push({ type: 'paragraph', children: bodyInline });
+      body.push(...node.children.slice(1));
+
+      const props = { className: ['callout', `callout-${type}`], 'data-callout': rawType };
+      let style = '';
+      for (const tok of meta.split(/\s+/).filter(Boolean)) {
+        if (/^#[0-9a-f]{3,8}$/i.test(tok) || /^(rgb|hsl)/i.test(tok)) style += `--callout:${tok};`;
+        else props['data-icon'] = tok;
+      }
+      if (style) props.style = style;
+      if (fold === '+') props.open = true;
+
+      node.data = { hName: fold ? 'details' : 'div', hProperties: props };
+      node.children = [
+        {
+          type: 'calloutTitle',
+          data: { hName: fold ? 'summary' : 'div', hProperties: { className: ['callout-title'] } },
+          children: hasTitle ? titleNodes : [{ type: 'text', value: defaultTitle }],
+        },
+        ...(body.length
+          ? [{ type: 'calloutBody', data: { hName: 'div', hProperties: { className: ['callout-content'] } }, children: body }]
+          : []),
+      ];
+    });
+  };
+}
+
+// ---------------------------------------------------------------------------
+// [[Wiki links]]  →  clickable links to other pages
+// [[Page title|shown text]] and [[Page#Heading]] also work.
+// ---------------------------------------------------------------------------
+const WIKI = /\[\[([^\]|#\n]+)(#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/g;
+
+export function remarkWikiLinks() {
+  return (tree) => {
+    visit(tree, 'text', (node, index, parent) => {
+      if (!parent || index == null) return;
+      if (parent.type === 'link' || parent.type === 'linkReference') return;
+      const value = node.value;
+      if (!value.includes('[[')) return;
+      const out = [];
+      let last = 0;
+      for (const m of value.matchAll(WIKI)) {
+        if (m.index > last) out.push({ type: 'text', value: value.slice(last, m.index) });
+        const target = m[1].trim();
+        out.push({
+          type: 'link',
+          url: `wiki:${encodeURIComponent(target)}`,
+          data: { hProperties: { className: ['wikilink'] } },
+          children: [{ type: 'text', value: (m[3] || target + (m[2] || '')).trim() }],
+        });
+        last = m.index + m[0].length;
+      }
+      if (!out.length) return;
+      if (last < value.length) out.push({ type: 'text', value: value.slice(last) });
+      parent.children.splice(index, 1, ...out);
+      return [SKIP, index + out.length];
+    });
+  };
+}
+
+/** Find all [[links]] in a note (used for backlinks and graph later). */
+export function extractWikiLinks(text) {
+  const out = [];
+  for (const m of (text || '').matchAll(WIKI)) out.push(m[1].trim());
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Chart blocks:
+//   ```chart
+//   type: bar            (bar, line, pie, doughnut, radar, polar, scatter)
+//   title: Study hours
+//   labels: Mon, Tue, Wed
+//   Hours: 2, 3, 1
+//   Goal: 2, 2, 2
+//   ```
+// ---------------------------------------------------------------------------
+export function parseChart(src) {
+  const cfg = { type: 'bar', title: '', labels: [], datasets: [], stacked: false, horizontal: false };
+  for (const raw of src.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const i = line.indexOf(':');
+    if (i < 0) continue;
+    const key = line.slice(0, i).trim();
+    const val = line.slice(i + 1).trim();
+    const k = key.toLowerCase();
+    if (k === 'type') cfg.type = val.toLowerCase();
+    else if (k === 'title') cfg.title = val;
+    else if (k === 'labels' || k === 'x') cfg.labels = val.split(',').map((s) => s.trim());
+    else if (k === 'stacked') cfg.stacked = /^(true|yes|1)$/i.test(val);
+    else if (k === 'horizontal') cfg.horizontal = /^(true|yes|1)$/i.test(val);
+    else {
+      const nums = val.split(',').map((s) => parseFloat(s.trim()));
+      if (nums.some((n) => !Number.isNaN(n))) cfg.datasets.push({ label: key, data: nums });
+    }
+  }
+  if (cfg.type === 'polar') cfg.type = 'polarArea';
+  return cfg;
+}
+@@@WISCAPE-FILE src/lib/snippets.js
+// Ready-made blocks for the Insert menu. Everything is plain Markdown,
+// so notes stay readable in Obsidian or any text editor.
+
+const callout = (type, title) => `\n> [!${type}] ${title}\n> Write here\n`;
+
+export const SNIPPETS = [
+  { group: 'Basics', items: [
+    { icon: 'H', label: 'Heading', text: '\n## Heading\n' },
+    { icon: '☑', label: 'Checklist', text: '\n- [ ] First thing\n- [ ] Second thing\n- [x] Done thing\n' },
+    { icon: '•', label: 'Bullet list', text: '\n- Point one\n- Point two\n  - Sub point\n' },
+    { icon: '▦', label: 'Table', text: '\n| Topic | Key idea | Example |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n' },
+    { icon: '—', label: 'Divider', text: '\n---\n' },
+    { icon: '</>', label: 'Code block', text: '\n```python\nprint("hello")\n```\n' },
+    { icon: '🔗', label: 'Link to page', text: '[[Page name]]' },
+    { icon: '🖼', label: 'Image', action: 'image' },
+  ]},
+  { group: 'Boxes', items: [
+    { icon: '📝', label: 'Note box', text: callout('note', 'Note') },
+    { icon: '❗', label: 'Important box', text: callout('important', 'Important') },
+    { icon: '💡', label: 'Tip box', text: callout('tip', 'Tip') },
+    { icon: '⚠️', label: 'Warning box', text: callout('warning', 'Warning') },
+    { icon: '🛑', label: 'Danger box', text: callout('danger', 'Danger') },
+    { icon: '✅', label: 'Success box', text: callout('success', 'Done') },
+    { icon: '❓', label: 'Question box', text: callout('question', 'Question') },
+    { icon: '📌', label: 'Example box', text: callout('example', 'Example') },
+    { icon: '📋', label: 'Summary box', text: callout('summary', 'Summary') },
+    { icon: '💬', label: 'Quote box', text: callout('quote', 'Quote') },
+    { icon: '🔽', label: 'Collapsible box', text: '\n> [!info]- Click to open\n> Hidden until you open it\n' },
+    { icon: '🎨', label: 'Custom box', text: '\n> [!exam|#e91e63 🎓] My own box\n> Change the colour and emoji in the first line\n' },
+  ]},
+  { group: 'Visuals', items: [
+    { icon: '📊', label: 'Bar chart', text: '\n```chart\ntype: bar\ntitle: Study hours\nlabels: Mon, Tue, Wed, Thu, Fri\nHours: 2, 3, 1.5, 4, 2\nGoal: 2, 2, 2, 2, 2\n```\n' },
+    { icon: '📈', label: 'Line chart', text: '\n```chart\ntype: line\ntitle: Progress\nlabels: Week 1, Week 2, Week 3, Week 4\nScore: 40, 55, 62, 80\n```\n' },
+    { icon: '🥧', label: 'Pie chart', text: '\n```chart\ntype: pie\ntitle: Time split\nlabels: Coding, Reading, Practice\nHours: 5, 2, 3\n```\n' },
+    { icon: '🕸', label: 'Radar chart', text: '\n```chart\ntype: radar\ntitle: Skills\nlabels: Java, Python, SQL, AWS, React\nMe: 8, 7, 7, 6, 5\n```\n' },
+    { icon: '🔀', label: 'Flowchart', text: '\n```mermaid\nflowchart TD\n  A[Start] --> B{Decision?}\n  B -- Yes --> C[Do this]\n  B -- No --> D[Do that]\n  C --> E[End]\n  D --> E\n```\n' },
+    { icon: '🧠', label: 'Mind map', text: '\n```mermaid\nmindmap\n  root((Topic))\n    Idea one\n      Detail\n    Idea two\n    Idea three\n```\n' },
+    { icon: '🔁', label: 'Sequence diagram', text: '\n```mermaid\nsequenceDiagram\n  Client->>Server: Request\n  Server-->>Client: Response\n```\n' },
+    { icon: '🗓', label: 'Timeline', text: '\n```mermaid\ntimeline\n  title My journey\n  2023 : Junior engineer\n  2024 : MSc\n  2026 : Next role\n```\n' },
+    { icon: '🧱', label: 'Class diagram', text: '\n```mermaid\nclassDiagram\n  class Animal {\n    +String name\n    +speak()\n  }\n  Animal <|-- Dog\n```\n' },
+    { icon: '🗃', label: 'Database (ER) diagram', text: '\n```mermaid\nerDiagram\n  USER ||--o{ ORDER : places\n  ORDER ||--|{ ITEM : contains\n```\n' },
+    { icon: '📅', label: 'Gantt / plan', text: '\n```mermaid\ngantt\n  title Plan\n  dateFormat YYYY-MM-DD\n  section Study\n  Arrays :a1, 2026-12-14, 3d\n  Graphs :after a1, 4d\n```\n' },
+    { icon: '∑', label: 'Math formula', text: '\n$$\nE = mc^2\n$$\n' },
+  ]},
+];
+@@@WISCAPE-FILE src/lib/supabase.js
+import { createClient } from '@supabase/supabase-js';
+
+const url = import.meta.env.VITE_SUPABASE_URL;
+const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+// When the keys are missing, Wiscape runs in "local mode": everything is
+// saved in this browser only. Handy for trying it out before Supabase is set up.
+export const supabase = url && key
+  ? createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } })
+  : null;
+
+export const isCloud = !!supabase;
