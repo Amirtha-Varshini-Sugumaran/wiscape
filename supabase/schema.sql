@@ -6,7 +6,7 @@ create table if not exists public.notebooks (
   user_id     uuid not null references auth.users(id) on delete cascade default auth.uid(),
   title       text not null default 'Untitled notebook',
   icon        text default '📓',
-  color       text default '#7c5cff',
+  color       text default '#4e8c74',
   position    double precision not null default 0,
   deleted     boolean not null default false,
   created_at  timestamptz not null default now(),
@@ -62,6 +62,10 @@ drop policy if exists "own pages" on public.pages;
 create policy "own pages" on public.pages
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
+-- Let signed-in users reach the tables through the API (row rules above still apply).
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.notebooks, public.pages to authenticated;
+
 -- Private storage bucket for images and attachments.
 insert into storage.buckets (id, name, public)
 values ('attachments', 'attachments', false)
@@ -78,4 +82,8 @@ create policy "own files write" on storage.objects for insert
 
 drop policy if exists "own files delete" on storage.objects;
 create policy "own files delete" on storage.objects for delete
+  using (bucket_id = 'attachments' and (storage.foldername(name))[1] = auth.uid()::text);
+
+drop policy if exists "own files update" on storage.objects;
+create policy "own files update" on storage.objects for update
   using (bucket_id = 'attachments' and (storage.foldername(name))[1] = auth.uid()::text);

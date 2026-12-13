@@ -123,7 +123,7 @@ export function remarkWikiLinks() {
 /** Find all [[links]] in a note (used for backlinks and graph later). */
 export function extractWikiLinks(text) {
   const out = [];
-  for (const m of (text || '').matchAll(WIKI)) out.push(m[1].trim());
+  for (const m of (text || '').matchAll(WIKI)) out.push(m[1].replace(/\\$/, '').trim());
   return out;
 }
 

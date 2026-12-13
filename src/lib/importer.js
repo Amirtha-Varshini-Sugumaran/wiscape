@@ -14,6 +14,7 @@ const NOTION_ID = /\s+[0-9a-f]{32}$/i;
 
 const cleanName = (name) => name.replace(NOTE_EXT, '').replace(NOTION_ID, '').trim() || 'Untitled';
 const base = (p) => p.split('/').pop();
+const COLORS = ['#4e8c74', '#d4a24c', '#5b8fb0', '#a47fb8', '#c7728a', '#84b36a', '#6fb3b0', '#8a96a3'];
 
 /** Turn a picked file list (zip, folder or single files) into {path, blob} entries. */
 export async function collectEntries(fileList) {
@@ -105,7 +106,11 @@ export async function importEntries(entries, { fallbackName = 'Imported notes', 
       if (/^https?:/i.test(url)) return m;
       const target = cleanName(base(decodeURIComponent(url)));
       return label.trim() === target ? `[[${target}]]` : `[[${target}|${label}]]`;
-    });
+    })
+    // Inside a table row a bare | would split the cell, so escape it there.
+    .split('\n')
+    .map((line) => (/^\s*\|/.test(line) ? line.replace(/\[\[([^\]\n]*?)(?<!\\)\|([^\]\n]*)\]\]/g, '[[$1\\|$2]]') : line))
+    .join('\n');
 
   const stripFrontTitle = (text, title) => text.replace(new RegExp(`^#\\s+${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\n`), '');
 
@@ -136,7 +141,7 @@ export async function importEntries(entries, { fallbackName = 'Imported notes', 
   }
 
   const makeNotebook = (title) => {
-    const nb = { id: uid(), title, icon: '📓', color: '#7c5cff', position: pos++, deleted: 0, dirty: 1, created_at: t, updated_at: t };
+    const nb = { id: uid(), title, icon: '📓', color: COLORS[outNotebooks.length % COLORS.length], position: pos++, deleted: 0, dirty: 1, created_at: t, updated_at: t };
     outNotebooks.push(nb);
     return nb;
   };
