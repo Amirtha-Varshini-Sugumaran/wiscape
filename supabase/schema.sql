@@ -1,4 +1,3 @@
-@@@WISCAPE-FILE supabase/schema.sql
 -- Wiscape database schema
 -- Run this once in Supabase: Dashboard → SQL Editor → New query → paste → Run.
 
@@ -80,35 +79,3 @@ create policy "own files write" on storage.objects for insert
 drop policy if exists "own files delete" on storage.objects;
 create policy "own files delete" on storage.objects for delete
   using (bucket_id = 'attachments' and (storage.foldername(name))[1] = auth.uid()::text);
-@@@WISCAPE-FILE vite.config.js
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-import { VitePWA } from 'vite-plugin-pwa';
-
-export default defineConfig({
-  plugins: [
-    react(),
-    VitePWA({
-      registerType: 'autoUpdate',
-      includeAssets: ['icon.svg'],
-      manifest: {
-        name: 'Wiscape',
-        short_name: 'Wiscape',
-        description: 'Your landscape of wisdom — visual, linked notes.',
-        theme_color: '#7c5cff',
-        background_color: '#16161d',
-        display: 'standalone',
-        start_url: '/',
-        icons: [
-          { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' },
-        ],
-      },
-      workbox: {
-        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
-        globPatterns: ['**/*.{js,css,html,svg,woff2}'],
-        navigateFallback: '/index.html',
-      },
-    }),
-  ],
-  build: { chunkSizeWarningLimit: 4000 },
-});

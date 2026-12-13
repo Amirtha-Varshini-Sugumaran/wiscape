@@ -1,0 +1,162 @@
+import { visit, SKIP } from 'unist-util-visit';
+
+// ---------------------------------------------------------------------------
+// Callout boxes, Obsidian syntax:
+//   > [!important] Optional title
+//   > Body text
+// Collapsible:  [!tip]-  (closed)  or  [!tip]+  (open)
+// Custom:       [!exam|#e91e63 🎓] My exam box
+// ---------------------------------------------------------------------------
+const ALIASES = {
+  note: 'note', info: 'info', todo: 'todo',
+  abstract: 'abstract', summary: 'abstract', tldr: 'abstract',
+  tip: 'tip', hint: 'tip', important: 'important',
+  success: 'success', check: 'success', done: 'success',
+  question: 'question', help: 'question', faq: 'question',
+  warning: 'warning', caution: 'warning', attention: 'warning',
+  failure: 'failure', fail: 'failure', missing: 'failure',
+  danger: 'danger', error: 'danger', bug: 'bug',
+  example: 'example', quote: 'quote', cite: 'quote',
+};
+
+const HEAD = /^\[!([\w-]+)(?:\|([^\]]*))?\]([+-])?[ \t]*/;
+
+export function remarkCallouts() {
+  return (tree) => {
+    visit(tree, 'blockquote', (node) => {
+      const p = node.children[0];
+      if (!p || p.type !== 'paragraph') return;
+      const first = p.children[0];
+      if (!first || first.type !== 'text') return;
+      const m = first.value.match(HEAD);
+      if (!m) return;
+
+      const rawType = m[1].toLowerCase();
+      const type = ALIASES[rawType] || 'custom';
+      const fold = m[3] || '';
+      const meta = (m[2] || '').trim();
+
+      // Split the first paragraph into the title line and the body.
+      const titleNodes = [];
+      const bodyInline = [];
+      let inTitle = true;
+      const rest = [{ ...first, value: first.value.slice(m[0].length) }, ...p.children.slice(1)];
+      for (const child of rest) {
+        if (!inTitle) { bodyInline.push(child); continue; }
+        if (child.type === 'text' && child.value.includes('\n')) {
+          const i = child.value.indexOf('\n');
+          if (i > 0) titleNodes.push({ type: 'text', value: child.value.slice(0, i) });
+          const after = child.value.slice(i + 1);
+          if (after) bodyInline.push({ type: 'text', value: after });
+          inTitle = false;
+        } else if (child.type === 'break') {
+          inTitle = false;
+        } else {
+          titleNodes.push(child);
+        }
+      }
+      const hasTitle = titleNodes.some((n) => n.type !== 'text' || n.value.trim());
+      const defaultTitle = rawType.charAt(0).toUpperCase() + rawType.slice(1);
+
+      const body = [];
+      if (bodyInline.length) body.push({ type: 'paragraph', children: bodyInline });
+      body.push(...node.children.slice(1));
+
+      const props = { className: ['callout', `callout-${type}`], 'data-callout': rawType };
+      let style = '';
+      for (const tok of meta.split(/\s+/).filter(Boolean)) {
+        if (/^#[0-9a-f]{3,8}$/i.test(tok) || /^(rgb|hsl)/i.test(tok)) style += `--callout:${tok};`;
+        else props['data-icon'] = tok;
+      }
+      if (style) props.style = style;
+      if (fold === '+') props.open = true;
+
+      node.data = { hName: fold ? 'details' : 'div', hProperties: props };
+      node.children = [
+        {
+          type: 'calloutTitle',
+          data: { hName: fold ? 'summary' : 'div', hProperties: { className: ['callout-title'] } },
+          children: hasTitle ? titleNodes : [{ type: 'text', value: defaultTitle }],
+        },
+        ...(body.length
+          ? [{ type: 'calloutBody', data: { hName: 'div', hProperties: { className: ['callout-content'] } }, children: body }]
+          : []),
+      ];
+    });
+  };
+}
+
+// ---------------------------------------------------------------------------
+// [[Wiki links]]  →  clickable links to other pages
+// [[Page title|shown text]] and [[Page#Heading]] also work.
+// ---------------------------------------------------------------------------
+const WIKI = /\[\[([^\]|#\n]+)(#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/g;
+
+export function remarkWikiLinks() {
+  return (tree) => {
+    visit(tree, 'text', (node, index, parent) => {
+      if (!parent || index == null) return;
+      if (parent.type === 'link' || parent.type === 'linkReference') return;
+      const value = node.value;
+      if (!value.includes('[[')) return;
+      const out = [];
+      let last = 0;
+      for (const m of value.matchAll(WIKI)) {
+        if (m.index > last) out.push({ type: 'text', value: value.slice(last, m.index) });
+        const target = m[1].trim();
+        out.push({
+          type: 'link',
+          url: `wiki:${encodeURIComponent(target)}`,
+          data: { hProperties: { className: ['wikilink'] } },
+          children: [{ type: 'text', value: (m[3] || target + (m[2] || '')).trim() }],
+        });
+        last = m.index + m[0].length;
+      }
+      if (!out.length) return;
+      if (last < value.length) out.push({ type: 'text', value: value.slice(last) });
+      parent.children.splice(index, 1, ...out);
+      return [SKIP, index + out.length];
+    });
+  };
+}
+
+/** Find all [[links]] in a note (used for backlinks and graph later). */
+export function extractWikiLinks(text) {
+  const out = [];
+  for (const m of (text || '').matchAll(WIKI)) out.push(m[1].trim());
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Chart blocks:
+//   ```chart
+//   type: bar            (bar, line, pie, doughnut, radar, polar, scatter)
+//   title: Study hours
+//   labels: Mon, Tue, Wed
+//   Hours: 2, 3, 1
+//   Goal: 2, 2, 2
+//   ```
+// ---------------------------------------------------------------------------
+export function parseChart(src) {
+  const cfg = { type: 'bar', title: '', labels: [], datasets: [], stacked: false, horizontal: false };
+  for (const raw of src.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const i = line.indexOf(':');
+    if (i < 0) continue;
+    const key = line.slice(0, i).trim();
+    const val = line.slice(i + 1).trim();
+    const k = key.toLowerCase();
+    if (k === 'type') cfg.type = val.toLowerCase();
+    else if (k === 'title') cfg.title = val;
+    else if (k === 'labels' || k === 'x') cfg.labels = val.split(',').map((s) => s.trim());
+    else if (k === 'stacked') cfg.stacked = /^(true|yes|1)$/i.test(val);
+    else if (k === 'horizontal') cfg.horizontal = /^(true|yes|1)$/i.test(val);
+    else {
+      const nums = val.split(',').map((s) => parseFloat(s.trim()));
+      if (nums.some((n) => !Number.isNaN(n))) cfg.datasets.push({ label: key, data: nums });
+    }
+  }
+  if (cfg.type === 'polar') cfg.type = 'polarArea';
+  return cfg;
+}
