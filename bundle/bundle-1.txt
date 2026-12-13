@@ -1,0 +1,544 @@
+@@@WISCAPE-FILE README.md
+# 🌄 Wiscape
+
+**Your landscape of wisdom.** Wiscape is a personal, Obsidian-style notebook that works on any device. It's built for people who'd rather see a table, chart or diagram than read a paragraph.
+
+- 📓 **Notebooks → pages → subpages**, nested as deep as you like, with drag-and-drop
+- ✍️ **Write / Split / Read** modes: Markdown on one side, visuals on the other
+- ▦ Tables, ☑ checklists you can tick, `</>` code with highlighting, ∑ math (LaTeX)
+- 📦 **Callout boxes**: Note, Important, Tip, Warning, Danger, Success, Question, Example, Summary, Quote, collapsible boxes and fully custom ones
+- 📊 **Charts** (bar, line, pie, doughnut, radar, polar) from a few lines of text
+- 🔀 **Diagrams**: flowcharts, mind maps, timelines, sequence, class, ER and Gantt (Mermaid)
+- 🖼 Paste or drop images
+- 🔗 `[[Wiki links]]` between pages, a **Connections** panel showing what links where, and an Obsidian-style **🕸 graph view**
+- ⌨️ Type `/` while writing to insert a table, box, chart or diagram
+- 🔐 Login (email/password or Google); your notes are private to you
+- 📴 **Works offline** and installs like an app on your phone, then syncs when you're back online
+- ⬆ **Import** from Obsidian vaults, Notion exports or any `.md` files
+- ⬇ **Export** everything as plain Markdown, which opens in Obsidian or any editor (your 20-year safety net)
+- 🌗 Dark / light toggle
+
+## Tech stack
+
+| Layer | Tech |
+| --- | --- |
+| Frontend | React 18 (JavaScript), Vite, CodeMirror 6 |
+| Rendering | react-markdown, remark-gfm, KaTeX, highlight.js, Mermaid, Chart.js |
+| Graph | d3-force on a canvas |
+| Offline storage | IndexedDB via Dexie, Service Worker (vite-plugin-pwa) |
+| Backend | Supabase (Postgres, Auth, Storage) with Row Level Security |
+| Hosting | GitHub Pages (GitHub Actions), or Vercel |
+
+### How sync works
+Every change is saved instantly to the device's local database (IndexedDB) and marked *dirty*. A sync engine pushes dirty rows to Postgres, uploads pending images, then pulls anything changed on other devices. It uses a server-stamped `synced_at` column, so wrong device clocks can't cause missed updates. Conflicts are resolved by last edit wins. Nothing is ever hard-deleted: the trash is just a flag, so everything can be restored.
+
+---
+
+## Live site
+
+**https://amirtha-varshini-sugumaran.github.io/wiscape/**
+
+It's hosted free on GitHub Pages and rebuilds automatically every time code is pushed to `main` (see `.github/workflows/deploy.yml`).
+Until cloud sync is switched on, notes are saved in the browser of each device ("Local mode"). Use **Export** now and then as a backup.
+
+### Install on your phone
+Open the link in **Safari (iPhone)** → Share → **Add to Home Screen**, or in **Chrome (Android)** → ⋮ → **Install app**.
+
+## Turn on login + cloud sync (one time, about 10 minutes)
+
+### 1. Supabase (database + login)
+1. Go to <https://supabase.com> → **Start your project** → sign in with GitHub.
+2. **New project** → name it `wiscape`, choose a strong database password (save it somewhere safe), region **West EU (Ireland)** → Create.
+3. When it's ready, open **SQL Editor** → **New query**, paste everything from [`supabase/schema.sql`](supabase/schema.sql), and press **Run**. You should see "Success".
+4. Go to **Project Settings → API** and copy the **Project URL** and the **anon public** key.
+5. **Authentication → URL Configuration**: set **Site URL** to the live site link above, and add it to **Redirect URLs** too.
+6. (Optional) **Authentication → Providers → Google** to allow "Continue with Google".
+
+### 2. Give the keys to GitHub
+In this repo: **Settings → Secrets and variables → Actions → New repository secret**, add:
+- `VITE_SUPABASE_URL` = your Project URL
+- `VITE_SUPABASE_ANON_KEY` = your anon public key
+
+Then **Actions → Deploy Wiscape to GitHub Pages → Run workflow**. The site now shows a login screen, and notes sync across every device.
+
+> Notes written in Local mode stay in that browser. To bring them into your account: **Export** before switching, then **Import** the ZIP after signing in.
+
+### Alternative: Vercel
+The same code also runs on Vercel: import the repo, add the two `VITE_SUPABASE_*` environment variables, and deploy.
+
+## Run on your computer
+
+```bash
+npm install
+cp .env.example .env    # then paste your Supabase URL and key
+npm run dev
+```
+
+Without a `.env` file, Wiscape runs in **local mode**: notes are saved in that browser only. That's handy for trying it out.
+
+## Writing cheat sheet
+
+````markdown
+> [!important] Title
+> Body of the box
+
+> [!tip]- Collapsible (closed)
+> Hidden content
+
+> [!exam|#e91e63 🎓] Custom colour + emoji
+
+```chart
+type: bar
+title: Study hours
+labels: Mon, Tue, Wed
+Hours: 2, 3, 1
+```
+
+```mermaid
+flowchart LR
+  A --> B
+```
+
+- [ ] To-do
+| a | b |
+|---|---|
+$$ E = mc^2 $$
+[[Another page]]
+````
+
+You don't need to memorise any of these. The **＋ Insert** button adds them for you.
+
+## Roadmap
+- ✅ **Done:** graph view, Connections panel (backlinks) on every page, `/` slash menu
+- **Next:** tags, live-preview editing, better full-text search
+- **Stage 4:** Java Spring Boot API (Spring Security + PostgreSQL) as an alternative backend
+@@@WISCAPE-FILE package.json
+{
+  "name": "wiscape",
+  "version": "1.0.0",
+  "description": "Wiscape — a visual, Obsidian-style notebook",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/language-data": "6.5.2",
+    "@codemirror/view": "6.44.3",
+    "@supabase/supabase-js": "2.120.0",
+    "@uiw/react-codemirror": "4.25.14",
+    "chart.js": "4.6.3",
+    "d3-force": "3.0.1",
+    "dexie": "4.4.7",
+    "dexie-react-hooks": "4.4.0",
+    "highlight.js": "11.12.0",
+    "jszip": "3.10.2",
+    "katex": "0.19.1",
+    "mermaid": "12.4.1",
+    "react": "18.3.1",
+    "react-chartjs-2": "6.0.0",
+    "react-dom": "18.3.1",
+    "react-markdown": "10.1.0",
+    "rehype-highlight": "7.0.2",
+    "rehype-katex": "7.0.1",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
+    "unist-util-visit": "5.2.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "6.3.1",
+    "vite": "8.4.2",
+    "vite-plugin-pwa": "2.0.0"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.19"
+  }
+}
+@@@WISCAPE-FILE src/App.jsx
+import { useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { supabase, isCloud } from './lib/supabase.js';
+import { openDb, db, getMeta, setMeta } from './lib/db.js';
+import { setSyncUser, startAutoSync, syncNow, onSyncStatus, getSyncStatus } from './lib/sync.js';
+import { setAttachmentUser } from './lib/attachments.js';
+import { createNotebook, createPage } from './lib/actions.js';
+import { WELCOME, SAMPLE_PAGES } from './lib/welcome.js';
+import Auth from './components/Auth.jsx';
+import Sidebar from './components/Sidebar.jsx';
+import PageView from './components/PageView.jsx';
+import { ImportDialog } from './components/Transfer.jsx';
+import Settings from './components/Settings.jsx';
+import GraphView from './components/Graph.jsx';
+
+const ICON = import.meta.env.BASE_URL + 'icon.svg';
+
+// ---------- theme ----------
+// 'dark' | 'light' | 'system' (follow the device)
+function useTheme() {
+  const [theme, setTheme] = useState(() => localStorage.getItem('wiscape:theme') || 'system');
+  useEffect(() => {
+    const mq = matchMedia('(prefers-color-scheme: light)');
+    const apply = () => {
+      document.documentElement.dataset.theme = theme === 'system' ? (mq.matches ? 'light' : 'dark') : theme;
+    };
+    apply();
+    localStorage.setItem('wiscape:theme', theme);
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [theme]);
+  return [theme, setTheme];
+}
+
+export default function App() {
+  const [session, setSession] = useState(undefined);
+  const [recovery, setRecovery] = useState(false);
+
+  useEffect(() => {
+    if (!isCloud) { setSession(null); return; }
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data } = supabase.auth.onAuthStateChange((event, s) => {
+      setSession(s);
+      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!recovery) return;
+    const pw = prompt('Choose a new password (min 6 characters)');
+    if (pw && pw.length >= 6) supabase.auth.updateUser({ password: pw }).then(({ error }) => alert(error ? error.message : 'Password updated ✔'));
+    setRecovery(false);
+  }, [recovery]);
+
+  if (session === undefined) return <div className="splash"><img src={ICON} alt="" /></div>;
+  if (isCloud && !session) return <Auth />;
+  const userKey = session?.user?.id || 'local';
+  return <Workspace key={userKey} userKey={userKey} email={session?.user?.email} />;
+}
+
+function Workspace({ userKey, email }) {
+  // Open this user's local database synchronously before first render.
+  useMemo(() => {
+    openDb(userKey);
+    setSyncUser(isCloud ? userKey : null);
+    setAttachmentUser(userKey);
+  }, [userKey]);
+
+  const [theme, setTheme] = useTheme();
+  const [currentId, setCurrentId] = useState(() => localStorage.getItem(`wiscape:current:${userKey}`));
+  const [mode, setModeState] = useState(() => localStorage.getItem('wiscape:mode') || (innerWidth < 800 ? 'read' : 'split'));
+  const [navOpen, setNavOpen] = useState(false);
+  const [view, setView] = useState('page'); // page | graph | settings
+  const [showImport, setShowImport] = useState(false);
+  const [sync, setSync] = useState(getSyncStatus());
+
+  const notebooks = useLiveQuery(() => db().notebooks.toArray(), [userKey]);
+  const pages = useLiveQuery(() => db().pages.toArray(), [userKey]);
+
+  useEffect(() => onSyncStatus(setSync), []);
+  useEffect(() => startAutoSync(), [userKey]);
+
+  // First run: create a welcome notebook (after checking the cloud, so a
+  // new device doesn't add a second copy).
+  useEffect(() => {
+    (async () => {
+      if (await getMeta('seeded')) return;
+      if (isCloud) {
+        await syncNow();
+        if (getSyncStatus().state !== 'synced') return;
+      }
+      if ((await db().notebooks.count()) > 0) { await setMeta('seeded', true); return; }
+      await setMeta('seeded', true);
+      const nb = await createNotebook('Getting started', { icon: '🌄' });
+      const p = await createPage(nb.id, null, 'Welcome to Wiscape', { icon: '👋', content: WELCOME });
+      for (const [title, icon, content] of SAMPLE_PAGES) await createPage(nb.id, p.id, title, { icon, content });
+      open(p.id);
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userKey]);
+
+  const setMode = (m) => { setModeState(m); localStorage.setItem('wiscape:mode', m); };
+  const open = (id) => {
+    setView('page');
+    setCurrentId(id);
+    localStorage.setItem(`wiscape:current:${userKey}`, id);
+    setNavOpen(false);
+  };
+
+  const page = pages?.find((p) => p.id === currentId && !p.deleted);
+  const notebook = page && notebooks?.find((n) => n.id === page.notebook_id);
+  const crumbs = useMemo(() => {
+    if (!page || !pages) return [];
+    const out = []; let p = page; let guard = 0;
+    while (p && guard++ < 50) { out.unshift(p); p = p.parent_id && pages.find((x) => x.id === p.parent_id); }
+    return out.slice(0, -1);
+  }, [page, pages]);
+  const kids = useMemo(() => (pages || []).filter((p) => p.parent_id === currentId && !p.deleted).sort((a, b) => a.position - b.position), [pages, currentId]);
+
+  const onWikiLink = async (title) => {
+    const t = title.toLowerCase();
+    const found = pages.find((p) => !p.deleted && p.title.toLowerCase() === t);
+    if (found) return open(found.id);
+    // Like Obsidian: clicking a link to a page that doesn't exist yet creates it.
+    const p = await createPage(page.notebook_id, null, title);
+    open(p.id);
+  };
+
+  const signOut = async () => {
+    if (!confirm('Sign out of Wiscape on this device?')) return;
+    await syncNow();
+    await supabase.auth.signOut();
+  };
+
+  if (!notebooks || !pages) return <div className="splash"><img src={ICON} alt="" /></div>;
+
+  const footer = <SyncBadge sync={sync} />;
+  const nav = (v) => { setView(v); setNavOpen(false); };
+  const titles = { graph: '🕸 Graph view', settings: '⚙️ Settings' };
+
+  return (
+    <div className={`app ${navOpen ? 'nav-open' : ''}`}>
+      <div className="scrim" onClick={() => setNavOpen(false)} />
+      <Sidebar notebooks={notebooks} pages={pages} currentId={currentId} onOpen={open} footer={footer}
+        view={view} onNav={nav} onImport={() => { setShowImport(true); setNavOpen(false); }} />
+      <main className="main">
+        <div className="mobile-bar">
+          <button className="icon-btn big" onClick={() => setNavOpen(true)} aria-label="Menu">☰</button>
+          <span className="mobile-title ellipsis">{titles[view] || (page ? `${page.icon || '📄'} ${page.title}` : 'Wiscape')}</span>
+          <button className="icon-btn big" onClick={() => nav(view === 'settings' ? 'page' : 'settings')} aria-label="Settings">⚙️</button>
+        </div>
+        {view === 'graph' ? (
+          <GraphView pages={pages} notebooks={notebooks} currentId={currentId} onOpen={open} />
+        ) : view === 'settings' ? (
+          <Settings theme={theme} setTheme={setTheme} mode={mode} setMode={setMode} sync={sync} email={email}
+            onSignOut={signOut} onImport={() => setShowImport(true)} notebooks={notebooks} pages={pages} />
+        ) : page ? (
+          <PageView key={page.id} page={page} notebook={notebook} crumbs={crumbs} children={kids}
+            onOpen={open} onWikiLink={onWikiLink} mode={mode} setMode={setMode} allPages={pages} notebooks={notebooks} />
+        ) : (
+          <div className="nothing">
+            <img src={ICON} alt="" />
+            <h2>Pick a page</h2>
+            <p className="muted">Choose a page from the sidebar, or create a notebook to begin.</p>
+            <button className="btn primary" onClick={() => setNavOpen(true)}>Open notebooks</button>
+          </div>
+        )}
+      </main>
+      {showImport && <ImportDialog onClose={() => setShowImport(false)} onOpen={open} />}
+    </div>
+  );
+}
+
+function SyncBadge({ sync }) {
+  const map = {
+    local: ['🟡', 'Local mode — saved on this device only'],
+    idle: ['⚪', 'Ready'],
+    syncing: ['🔄', 'Syncing…'],
+    synced: ['🟢', 'All changes saved to the cloud'],
+    offline: ['🟠', 'Offline — changes will sync later'],
+    error: ['🔴', 'Sync problem — will retry'],
+  };
+  const [dot, label] = map[sync.state] || map.idle;
+  return <div className="sync" title={sync.error || ''}><span>{dot}</span><span className="small">{label}</span></div>;
+}
+@@@WISCAPE-FILE src/components/Auth.jsx
+import { useState } from 'react';
+import { supabase } from '../lib/supabase.js';
+
+const ICON = import.meta.env.BASE_URL + 'icon.svg';
+
+export default function Auth() {
+  const [mode, setMode] = useState('signin'); // signin | signup | reset
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true); setMsg(null);
+    try {
+      if (mode === 'signin') {
+        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+      } else if (mode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin + import.meta.env.BASE_URL } });
+        if (error) throw error;
+        if (!data.session) setMsg({ ok: true, text: 'Check your email and click the link to confirm your account, then sign in.' });
+      } else {
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin + import.meta.env.BASE_URL });
+        if (error) throw error;
+        setMsg({ ok: true, text: 'If that email has an account, a reset link is on its way.' });
+      }
+    } catch (err) {
+      setMsg({ ok: false, text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const google = () => supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin + import.meta.env.BASE_URL } });
+
+  return (
+    <div className="auth">
+      <div className="auth-card">
+        <img src={ICON} alt="" className="auth-logo" />
+        <h1>Wiscape</h1>
+        <p className="muted">Your landscape of wisdom</p>
+        <button className="btn wide google" onClick={google} type="button">
+          <span className="g">G</span> Continue with Google
+        </button>
+        <div className="or"><span>or</span></div>
+        <form onSubmit={submit}>
+          <input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
+          {mode !== 'reset' && (
+            <input type="password" placeholder="Password (min 6 characters)" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6}
+              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} />
+          )}
+          <button className="btn primary wide" disabled={busy}>
+            {busy ? '…' : mode === 'signin' ? 'Sign in' : mode === 'signup' ? 'Create account' : 'Send reset link'}
+          </button>
+        </form>
+        {msg && <div className={`auth-msg ${msg.ok ? 'ok' : 'bad'}`}>{msg.text}</div>}
+        <div className="auth-links">
+          {mode !== 'signin' && <button onClick={() => setMode('signin')}>Have an account? Sign in</button>}
+          {mode !== 'signup' && <button onClick={() => setMode('signup')}>New here? Create account</button>}
+          {mode !== 'reset' && <button onClick={() => setMode('reset')}>Forgot password?</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+@@@WISCAPE-FILE src/components/Connections.jsx
+import { useMemo } from 'react';
+import { buildLinkIndex } from '../lib/links.js';
+import { GraphCanvas } from './Graph.jsx';
+
+/** Under each page: who links here, what this page links to, and a mini graph. */
+export default function Connections({ page, pages, notebooks, onOpen }) {
+  const { backlinks, outlinks } = useMemo(() => buildLinkIndex(pages), [pages]);
+  const byId = useMemo(() => new Map(pages.map((p) => [p.id, p])), [pages]);
+  const inIds = backlinks.get(page.id) || [];
+  const outIds = outlinks.get(page.id) || [];
+  if (!inIds.length && !outIds.length) {
+    return (
+      <div className="connections empty">
+        <div className="subpages-title">Connections</div>
+        <p className="muted small">No links yet. Write <code>[[Page name]]</code> to connect this page to another one.</p>
+      </div>
+    );
+  }
+  const list = (ids) => ids.map((id) => byId.get(id)).filter(Boolean).map((p) => (
+    <button key={p.id} className="conn-chip" onClick={() => onOpen(p.id)}>{p.icon || '📄'} {p.title}</button>
+  ));
+  return (
+    <div className="connections">
+      <div className="subpages-title">Connections</div>
+      <div className="conn-grid">
+        <div className="conn-lists">
+          {inIds.length > 0 && <div><div className="conn-label">← Linked from ({inIds.length})</div><div className="conn-row">{list(inIds)}</div></div>}
+          {outIds.length > 0 && <div><div className="conn-label">→ Links to ({outIds.length})</div><div className="conn-row">{list(outIds)}</div></div>}
+        </div>
+        <div className="conn-graph">
+          <GraphCanvas pages={pages} notebooks={notebooks} currentId={page.id} focusId={page.id} onOpen={onOpen} height="220px" compact />
+        </div>
+      </div>
+    </div>
+  );
+}
+@@@WISCAPE-FILE src/components/Editor.jsx
+import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react';
+import CodeMirror from '@uiw/react-codemirror';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { languages } from '@codemirror/language-data';
+import { EditorView } from '@codemirror/view';
+import { autocompletion } from '@codemirror/autocomplete';
+import { SNIPPETS } from '../lib/snippets.js';
+import { saveAttachment } from '../lib/attachments.js';
+import { useIsDark } from './Blocks.jsx';
+
+const baseTheme = EditorView.theme({
+  '&': { fontSize: '15px', height: '100%', backgroundColor: 'transparent' },
+  '.cm-content': { fontFamily: 'var(--mono)', padding: '16px 0', caretColor: 'var(--accent)' },
+  '.cm-line': { padding: '0 18px', lineHeight: '1.65' },
+  '.cm-gutters': { display: 'none' },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-scroller': { overflow: 'auto' },
+});
+
+// Type "/" at the start of a line or after a space to get the Insert menu
+// right where you are writing: /table, /chart, /important, /flowchart…
+const SLASH_ITEMS = SNIPPETS.flatMap((g) => g.items.filter((i) => i.text).map((i) => ({
+  label: '/' + i.label.toLowerCase().replace(/ box$/, '').replace(/\s+/g, '-'),
+  displayLabel: `${i.icon}  ${i.label}`,
+  detail: g.group,
+  apply: (view, completion, from, to) => {
+    const text = i.text.replace(/^\n/, '');
+    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } });
+  },
+})));
+
+function slashSource(context) {
+  const m = context.matchBefore(/\/[\w-]*$/);
+  if (!m) return null;
+  const before = m.from > 0 ? context.state.sliceDoc(m.from - 1, m.from) : '';
+  if (before && !/\s/.test(before)) return null; // not inside URLs like a/b
+  return { from: m.from, options: SLASH_ITEMS, validFor: /^\/[\w-]*$/ };
+}
+
+const Editor = forwardRef(function Editor({ value, onChange }, ref) {
+  const viewRef = useRef(null);
+  const dark = useIsDark();
+
+  const insert = (text) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } });
+    view.focus();
+  };
+
+  useImperativeHandle(ref, () => ({ insert, focus: () => viewRef.current?.focus() }));
+
+  const extensions = useMemo(() => [
+    markdown({ base: markdownLanguage, codeLanguages: languages }),
+    EditorView.lineWrapping,
+    baseTheme,
+    autocompletion({ override: [slashSource], icons: false, maxRenderedOptions: 40 }),
+    EditorView.domEventHandlers({
+      paste(event) {
+        const files = [...(event.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
+        if (!files.length) return false;
+        event.preventDefault();
+        files.forEach(async (f) => insert((await saveAttachment(f, f.name)).markdown + '\n'));
+        return true;
+      },
+      drop(event) {
+        const files = [...(event.dataTransfer?.files || [])];
+        if (!files.length) return false;
+        event.preventDefault();
+        files.forEach(async (f) => insert((await saveAttachment(f, f.name)).markdown + '\n'));
+        return true;
+      },
+    }),
+  ], []);
+
+  return (
+    <CodeMirror
+      value={value}
+      onChange={onChange}
+      theme={dark ? 'dark' : 'light'}
+      extensions={extensions}
+      basicSetup={{ lineNumbers: false, foldGutter: false, highlightActiveLine: false, autocompletion: false }}
+      onCreateEditor={(view) => { viewRef.current = view; }}
+      height="100%"
+      className="cm-host"
+      placeholder="Start writing… use the Insert button for tables, boxes, charts and diagrams"
+    />
+  );
+});
+
+export default Editor;
