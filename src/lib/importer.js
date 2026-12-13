@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { assignToCurrentVault } from './vaults.js';
 import { db } from './db.js';
 import { uid } from './actions.js';
 import { saveAttachment } from './attachments.js';
@@ -165,6 +166,7 @@ export async function importEntries(entries, { fallbackName = 'Imported notes', 
     await db().notebooks.bulkPut(outNotebooks);
     await db().pages.bulkPut(keep);
   });
+  await assignToCurrentVault(outNotebooks.map((n) => n.id));
   scheduleSync(300);
   return { notebooks: outNotebooks.length, pages: keep.filter((p) => p.icon !== '📁').length, images: files.length, firstPage: keep[0]?.id };
 }

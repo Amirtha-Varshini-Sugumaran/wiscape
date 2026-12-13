@@ -8,7 +8,7 @@ import { getAttachmentBlob } from './attachments.js';
 const safe = (s) => (s || 'Untitled').replace(/[\\/:*?"<>|#^[\]]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Untitled';
 
 export async function exportAll(onProgress = () => {}) {
-  const notebooks = (await db().notebooks.toArray()).filter((n) => !n.deleted).sort((a, b) => a.position - b.position);
+  const notebooks = (await db().notebooks.toArray()).filter((n) => !n.deleted && n.title !== '.wiscape-system').sort((a, b) => a.position - b.position);
   const allPages = await db().pages.toArray();
   const pages = allPages.filter((p) => !p.deleted);
   const zip = new JSZip();

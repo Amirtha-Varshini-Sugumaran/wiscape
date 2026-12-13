@@ -56,7 +56,7 @@ function Select({ value, onChange, options }) {
   );
 }
 
-export default function Settings({ theme, setTheme, look, setLook, prefs, setPref, mode, setMode, sync, email,
+export default function Settings({ theme, setTheme, look, setLook, prefs, setPref, mode, setMode, sync, email, vaultName, onRenameVault, onManageVaults,
   onSignOut, onImport, onClose, notebooks, pages, initial = 'general' }) {
   const [tab, setTab] = useState(initial);
   const [busy, setBusy] = useState('');
@@ -97,8 +97,13 @@ export default function Settings({ theme, setTheme, look, setLook, prefs, setPre
           {tab === 'general' && (
             <>
               <h2>General</h2>
-              <Row name="Vault name" desc="The name shown at the bottom of the file list and in the browser tab.">
-                <input className="text-in" value={prefs.vaultName} onChange={(e) => setPref('vaultName', e.target.value)} placeholder="Wiscape" />
+              <Row name="Vault name" desc="The name of the open vault, shown at the bottom of the file list and in the browser tab.">
+                <input key={vaultName} className="text-in" defaultValue={vaultName} placeholder="Wiscape"
+                  onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== vaultName) onRenameVault(v); }}
+                  onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+              </Row>
+              <Row name="Vaults" desc="Switch vaults, create a new one, or import notes as a vault.">
+                <button className="btn" onClick={onManageVaults}>Manage vaults…</button>
               </Row>
               <Row name="Your vault" desc={`${stats.nbs} notebooks · ${stats.pages} notes · ${stats.links} links · ${stats.trash} in trash`} />
               <Row name="Sync" desc={!isCloud ? 'Notes are saved in this browser only. Export a backup now and then.'

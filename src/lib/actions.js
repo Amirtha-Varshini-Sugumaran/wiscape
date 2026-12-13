@@ -1,11 +1,12 @@
 import { db } from './db.js';
 import { scheduleSync } from './sync.js';
+import { assignToCurrentVault } from './vaults.js';
 
 export const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 
 async function nextPosition(table, filter) {
-  const rows = await db()[table].filter((r) => !r.deleted && filter(r)).toArray();
+  const rows = await db()[table].filter((r) => !r.deleted && r.title !== '.wiscape-system' && filter(r)).toArray();
   return rows.reduce((m, r) => Math.max(m, r.position || 0), 0) + 1;
 }
 
@@ -18,6 +19,7 @@ export async function createNotebook(title = 'New notebook', extra = {}) {
     deleted: 0, dirty: 1, created_at: t, updated_at: t, ...extra,
   };
   await db().notebooks.put(nb);
+  await assignToCurrentVault([nb.id]);
   scheduleSync();
   return nb;
 }

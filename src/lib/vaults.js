@@ -1,0 +1,105 @@
+import { db } from './db.js';
+import { scheduleSync } from './sync.js';
+
+/*
+ * Vaults, like Obsidian: separate collections of notebooks.
+ *
+ * The list of vaults (and which vault each notebook belongs to) is kept in a
+ * hidden system notebook + page, so it syncs to every device through the
+ * same tables as the notes themselves — no database changes needed.
+ * Notebooks that aren't listed belong to the first vault ("main").
+ */
+export const SYS_TITLE = '.wiscape-system';
+export const REG_TITLE = '.vaults';
+export const MAIN = 'main';
+
+const now = () => new Date().toISOString();
+const uid = () => crypto.randomUUID();
+
+export const isSystemNotebook = (nb) => nb && nb.title === SYS_TITLE;
+
+/** Find the registry in a list of notebooks/pages (oldest wins if a second device made one too). */
+export function findRegistry(notebooks, pages) {
+  const sys = notebooks.filter((n) => isSystemNotebook(n) && !n.deleted).sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''));
+  const ids = new Set(sys.map((n) => n.id));
+  const regs = pages.filter((p) => ids.has(p.notebook_id) && p.title === REG_TITLE && !p.deleted)
+    .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''));
+  return { sysIds: ids, page: regs[0] || null };
+}
+
+export function parseRegistry(page, mainName = 'Wiscape') {
+  let data = {};
+  try { data = JSON.parse(page?.content || '{}'); } catch { /* ignore */ }
+  const vaults = Array.isArray(data.vaults) ? data.vaults.filter((v) => v && v.id && v.name) : [];
+  if (!vaults.some((v) => v.id === MAIN)) vaults.unshift({ id: MAIN, name: mainName, created_at: '' });
+  return { vaults, nb: data.nb && typeof data.nb === 'object' ? data.nb : {} };
+}
+
+export const vaultOf = (reg, notebookId) => {
+  const v = reg.nb[notebookId];
+  return v && reg.vaults.some((x) => x.id === v) ? v : MAIN;
+};
+
+// ---- writing (serialised so quick successive edits never overwrite each other) ----
+let queue = Promise.resolve();
+function edit(mutator, mainName) {
+  queue = queue.then(async () => {
+    const notebooks = await db().notebooks.toArray();
+    const pages = await db().pages.toArray();
+    let { sysIds, page } = findRegistry(notebooks, pages);
+    const t = now();
+    if (!page) {
+      let sysId = [...sysIds][0];
+      if (!sysId) {
+        sysId = uid();
+        await db().notebooks.put({ id: sysId, title: SYS_TITLE, icon: '⚙️', color: '#888888', position: -1, deleted: 0, dirty: 1, created_at: t, updated_at: t });
+      }
+      page = { id: uid(), notebook_id: sysId, parent_id: null, title: REG_TITLE, icon: '⚙️', content: '{}', position: 0, deleted: 0, dirty: 1, created_at: t, updated_at: t };
+    }
+    const reg = parseRegistry(page, mainName);
+    const result = mutator(reg);
+    await db().pages.put({ ...page, content: JSON.stringify({ vaults: reg.vaults, nb: reg.nb }), updated_at: t, dirty: 1 });
+    scheduleSync(800);
+    return result;
+  }).catch((e) => { console.error('Vault update failed', e); });
+  return queue;
+}
+
+export function createVault(name, mainName) {
+  const id = uid();
+  return edit((reg) => { reg.vaults.push({ id, name: name.trim() || 'New vault', created_at: now() }); return id; }, mainName);
+}
+
+export function renameVault(id, name, mainName) {
+  return edit((reg) => { const v = reg.vaults.find((x) => x.id === id); if (v) v.name = name.trim() || v.name; }, mainName);
+}
+
+/** Remove a vault from the list and put its notebooks in the trash. */
+export async function removeVault(id, mainName) {
+  if (id === MAIN) return;
+  const ids = [];
+  await edit((reg) => {
+    reg.vaults = reg.vaults.filter((v) => v.id !== id);
+    for (const [nb, v] of Object.entries(reg.nb)) if (v === id) { ids.push(nb); delete reg.nb[nb]; }
+  }, mainName);
+  const t = now();
+  if (ids.length) await db().notebooks.where('id').anyOf(ids).modify({ deleted: 1, updated_at: t, dirty: 1 });
+  scheduleSync();
+}
+
+// ---- which vault is open on this device ----
+let current = MAIN;
+let mainNameNow = 'Wiscape';
+export function setCurrentVault(id, mainName) { current = id || MAIN; if (mainName) mainNameNow = mainName; }
+export function currentVault() { return current; }
+
+/** Called whenever notebooks are created, so they land in the open vault. */
+export function assignToCurrentVault(notebookIds) {
+  if (current === MAIN || !notebookIds.length) return Promise.resolve();
+  const v = current;
+  return edit((reg) => { for (const id of notebookIds) reg.nb[id] = v; }, mainNameNow);
+}
+
+export function moveNotebookToVault(notebookId, vaultId) {
+  return edit((reg) => { if (vaultId === MAIN) delete reg.nb[notebookId]; else reg.nb[notebookId] = vaultId; }, mainNameNow);
+}

@@ -14,6 +14,8 @@ import Settings from './components/Settings.jsx';
 import GraphView from './components/Graph.jsx';
 import Icon from './components/Icons.jsx';
 import { setPendingJump, jumpTo } from './lib/jump.js';
+import { MAIN, findRegistry, parseRegistry, vaultOf, isSystemNotebook, setCurrentVault, createVault, renameVault, removeVault } from './lib/vaults.js';
+import { VaultManager } from './components/Vaults.jsx';
 
 const ICON = import.meta.env.BASE_URL + 'icon.svg';
 
@@ -65,7 +67,6 @@ function usePrefs() {
     set('--md-size', prefs.fontSize !== 16 && `${prefs.fontSize}px`, 'mdsize');
     if (prefs.readable) delete r.dataset.wide; else r.dataset.wide = '1';
     if (prefs.inlineTitle) delete r.dataset.notitle; else r.dataset.notitle = '1';
-    document.title = prefs.vaultName || 'Wiscape';
   }, [prefs]);
   return [prefs, (k, v) => setPrefs((p) => ({ ...p, [k]: v }))];
 }
@@ -108,28 +109,32 @@ function QuickSwitcher({ pages, notebooks, onOpen, onClose, onCreate }) {
 }
 
 // Open tabs and back/forward history, like a browser.
+function loadTabs(userKey) {
+  const key = `wiscape:tabs:${userKey}`;
+  try {
+    const s = JSON.parse(localStorage.getItem(key));
+    if (s?.tabs?.length) return { key, tabs: s.tabs, active: Math.min(s.active || 0, s.tabs.length - 1) };
+  } catch { /* ignore */ }
+  return { key, tabs: [localStorage.getItem(`wiscape:current:${userKey}`) || null], active: 0 };
+}
 function useTabs(userKey) {
   const key = `wiscape:tabs:${userKey}`;
-  const [state, setState] = useState(() => {
-    try {
-      const s = JSON.parse(localStorage.getItem(key));
-      if (s?.tabs?.length) return { tabs: s.tabs, active: Math.min(s.active || 0, s.tabs.length - 1) };
-    } catch { /* ignore */ }
-    return { tabs: [localStorage.getItem(`wiscape:current:${userKey}`) || null], active: 0 };
-  });
-  useEffect(() => { localStorage.setItem(key, JSON.stringify(state)); }, [key, state]);
+  let [state, setState] = useState(() => loadTabs(userKey));
   const hist = useRef(null);
+  // Each vault keeps its own tabs: switching vaults swaps them over.
+  if (state.key !== key) { state = loadTabs(userKey); setState(state); hist.current = null; }
+  useEffect(() => { if (state.key === key) localStorage.setItem(key, JSON.stringify({ tabs: state.tabs, active: state.active })); }, [key, state]);
   if (!hist.current) { const first = state.tabs[state.active]; hist.current = first ? { list: [first], i: 0 } : { list: [], i: -1 }; }
   const [, bump] = useState(0);
 
   const show = (id, { newTab = false, fromHistory = false } = {}) => {
     setState(({ tabs, active }) => {
       const t = [...tabs];
-      if (newTab) { t.push(id); return { tabs: t, active: t.length - 1 }; }
+      if (newTab) { t.push(id); return { key, tabs: t, active: t.length - 1 }; }
       const at = t.indexOf(id);
-      if (at >= 0) return { tabs: t, active: at };
+      if (at >= 0) return { key, tabs: t, active: at };
       t[active] = id;
-      return { tabs: t, active };
+      return { key, tabs: t, active };
     });
     if (!fromHistory && id) {
       const h = hist.current;
@@ -146,8 +151,8 @@ function useTabs(userKey) {
   };
   const close = (i) => setState(({ tabs, active }) => {
     const t = tabs.filter((_, j) => j !== i);
-    if (!t.length) return { tabs: [null], active: 0 };
-    return { tabs: t, active: i < active ? active - 1 : Math.min(active, t.length - 1) };
+    if (!t.length) return { key, tabs: [null], active: 0 };
+    return { key, tabs: t, active: i < active ? active - 1 : Math.min(active, t.length - 1) };
   });
   const activate = (i) => setState((s) => ({ ...s, active: i }));
   const h = hist.current;
@@ -197,7 +202,32 @@ function Workspace({ userKey, email }) {
   const [prefs, setPref] = usePrefs();
   const [showSwitcher, setShowSwitcher] = useState(false);
   const [settingsTab, setSettingsTab] = useState('general');
-  const tabs = useTabs(userKey);
+  const vaultKey = `wiscape:vault:${userKey}`;
+  const [vault, setVault] = useState(() => localStorage.getItem(vaultKey) || MAIN);
+  const [showVaults, setShowVaults] = useState(false);
+  const [importAfter, setImportAfter] = useState(false);
+  const notebooksAll = useLiveQuery(() => db().notebooks.toArray(), [userKey]);
+  const pagesAll = useLiveQuery(() => db().pages.toArray(), [userKey]);
+  const reg = useMemo(() => {
+    if (!notebooksAll || !pagesAll) return null;
+    const { sysIds, page: regPage } = findRegistry(notebooksAll, pagesAll);
+    return { ...parseRegistry(regPage, prefs.vaultName || 'Wiscape'), sysIds };
+  }, [notebooksAll, pagesAll, prefs.vaultName]);
+  const activeVault = reg && reg.vaults.some((v) => v.id === vault) ? vault : MAIN;
+  const vaultInfo = reg?.vaults.find((v) => v.id === activeVault);
+  const vaultName = vaultInfo?.name || prefs.vaultName || 'Wiscape';
+  setCurrentVault(activeVault, prefs.vaultName || 'Wiscape');
+  // Only this vault's notebooks and pages are shown (the hidden system notebook never is).
+  const notebooks = useMemo(() => notebooksAll && reg && notebooksAll.filter((n) => !reg.sysIds.has(n.id) && !isSystemNotebook(n) && vaultOf(reg, n.id) === activeVault), [notebooksAll, reg, activeVault]);
+  const pages = useMemo(() => {
+    if (!pagesAll || !notebooks) return undefined;
+    const ok = new Set(notebooks.map((n) => n.id));
+    return pagesAll.filter((p) => ok.has(p.notebook_id));
+  }, [pagesAll, notebooks]);
+  useEffect(() => { document.title = vaultName; }, [vaultName]);
+  useEffect(() => { if (importAfter) { setImportAfter(false); setShowImport(true); } }, [importAfter]);
+  const switchVault = (id) => { localStorage.setItem(vaultKey, id); setVault(id); setView('page'); setShowVaults(false); };
+  const tabs = useTabs(activeVault === MAIN ? userKey : `${userKey}:${activeVault}`);
   const currentId = tabs.currentId;
   const [sideHidden, setSideHidden] = useState(() => localStorage.getItem('wiscape:side-hidden') === '1');
   const toggleSide = () => setSideHidden((v) => { localStorage.setItem('wiscape:side-hidden', v ? '0' : '1'); return !v; });
@@ -207,8 +237,6 @@ function Workspace({ userKey, email }) {
   const [showImport, setShowImport] = useState(false);
   const [sync, setSync] = useState(getSyncStatus());
 
-  const notebooks = useLiveQuery(() => db().notebooks.toArray(), [userKey]);
-  const pages = useLiveQuery(() => db().pages.toArray(), [userKey]);
 
   useEffect(() => onSyncStatus(setSync), []);
   useEffect(() => startAutoSync(), [userKey]);
@@ -222,7 +250,7 @@ function Workspace({ userKey, email }) {
         await syncNow();
         if (getSyncStatus().state !== 'synced') return;
       }
-      if ((await db().notebooks.count()) > 0) { await setMeta('seeded', true); return; }
+      if ((await db().notebooks.filter((n) => n.title !== '.wiscape-system').count()) > 0) { await setMeta('seeded', true); return; }
       await setMeta('seeded', true);
       const nb = await createNotebook('Getting started', { icon: '🌄' });
       const p = await createPage(nb.id, null, 'Welcome to Wiscape', { icon: '👋', content: WELCOME });
@@ -286,7 +314,7 @@ function Workspace({ userKey, email }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  if (!notebooks || !pages) return <div className="splash"><img src={ICON} alt="" /></div>;
+  if (!notebooks || !pages || !reg) return <div className="splash"><img src={ICON} alt="" /></div>;
 
   const footer = <SyncBadge sync={sync} />;
   const newNote = async (title) => {
@@ -321,7 +349,8 @@ function Workspace({ userKey, email }) {
       </nav>
       <Sidebar notebooks={notebooks} pages={pages} currentId={currentId} onOpen={open} footer={footer}
         view={view} onNav={(v, t) => { if (t) setSettingsTab(t); nav(v); }} onImport={() => { setShowImport(true); setNavOpen(false); }}
-        onNewNote={() => newNote()} vaultName={prefs.vaultName} />
+        onNewNote={() => newNote()} vaultName={vaultName}
+        vaults={reg.vaults} activeVault={activeVault} onSwitchVault={switchVault} onManageVaults={() => setShowVaults(true)} />
       <main className="main">
         <div className="tabbar" role="tablist">
           {tabs.tabs.map((id, i) => {
@@ -365,10 +394,24 @@ function Workspace({ userKey, email }) {
       {view === 'settings' && (
         <Settings theme={theme} setTheme={setTheme} look={look} setLook={setLook} prefs={prefs} setPref={setPref}
           mode={mode} setMode={setMode} sync={sync} email={email} initial={settingsTab}
-          onSignOut={signOut} onImport={() => setShowImport(true)} onClose={() => setView('page')} notebooks={notebooks} pages={pages} />
+          onSignOut={signOut} onImport={() => setShowImport(true)} onClose={() => setView('page')} notebooks={notebooks} pages={pages}
+          vaultName={vaultName} onRenameVault={(n) => renameVault(activeVault, n, prefs.vaultName)} onManageVaults={() => { setView('page'); setShowVaults(true); }} />
       )}
       {showSwitcher && <QuickSwitcher pages={pages} notebooks={notebooks} onOpen={open} onClose={() => setShowSwitcher(false)} onCreate={(t) => newNote(t)} />}
       {showImport && <ImportDialog onClose={() => setShowImport(false)} onOpen={open} />}
+      {showVaults && (
+        <VaultManager reg={reg} notebooks={notebooksAll} pages={pagesAll} active={activeVault} sync={sync}
+          onClose={() => setShowVaults(false)}
+          onPick={switchVault}
+          onRename={(id, n) => renameVault(id, n, prefs.vaultName)}
+          onRemove={async (v) => {
+            if (!confirm(`Remove the vault "${v.name}"? Its notebooks move to the trash.`)) return;
+            if (v.id === activeVault) switchVault(MAIN);
+            await removeVault(v.id, prefs.vaultName);
+          }}
+          onCreate={async (n) => { const id = await createVault(n, prefs.vaultName); if (id) switchVault(id); }}
+          onImportAsVault={async (n) => { const id = await createVault(n, prefs.vaultName); if (id) { switchVault(id); setImportAfter(true); } }} />
+      )}
     </div>
   );
 }

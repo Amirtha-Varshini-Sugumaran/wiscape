@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import Menu, { Modal } from './Menu.jsx';
 import Icon from './Icons.jsx';
+import { VaultSwitcher } from './Vaults.jsx';
 import {
   createNotebook, updateNotebook, deleteNotebook, createPage, updatePage,
   deletePage, movePage, between, restorePage, restoreNotebook,
@@ -22,7 +23,8 @@ function useCollapsed() {
   return [set, toggle, setAll];
 }
 
-export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, view, onNav, onImport, onNewNote, vaultName }) {
+export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, view, onNav, onImport, onNewNote, vaultName, vaults, activeVault, onSwitchVault, onManageVaults }) {
+  const [vaultMenu, setVaultMenu] = useState(false);
   const graphOpen = view !== 'page';
   const [collapsed, toggle, setAllCollapsed] = useCollapsed();
   const [editing, setEditing] = useState(null); // id being renamed
@@ -236,7 +238,9 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
         <button className="trash-btn" onClick={() => setShowTrash(true)}><span>🗑</span>Trash</button>
         <button className={`ribbon-dup ${view === 'settings' ? 'on' : ''}`} onClick={() => onNav('settings')}><span>⚙️</span>Settings</button>
         <div className="vault-bar">
-          <button className="vault-name" title="Vault settings" onClick={() => onNav('settings', 'general')}><Icon name="chevronsUpDown" size={14} /><span className="ellipsis">{vaultName || 'Wiscape'}</span></button>
+          <button className="vault-name" title="Switch or create a vault" aria-haspopup="menu" aria-expanded={vaultMenu}
+            onClick={() => setVaultMenu((o) => !o)}><Icon name="chevronsUpDown" size={14} /><span className="ellipsis">{vaultName || 'Wiscape'}</span></button>
+          {vaultMenu && <VaultSwitcher vaults={vaults} active={activeVault} onPick={onSwitchVault} onManage={onManageVaults} onClose={() => setVaultMenu(false)} />}
           <button className="icon-btn" title="Trash" onClick={() => setShowTrash(true)}><Icon name="trash" size={17} /></button>
           <button className="icon-btn" title="Help and shortcuts" onClick={() => onNav('settings', 'hotkeys')}><Icon name="help" size={17} /></button>
           <button className="icon-btn" title="Settings" onClick={() => onNav('settings')}><Icon name="settings" size={17} /></button>
