@@ -1,7 +1,7 @@
 // The first page every new Wiscape gets: a tour that shows what's possible.
 export const WELCOME = `> [!tip] Welcome to Wiscape 👋
 > Everything here is written with simple codes that turn into visuals.
-> Press **Write** at the top to see the codes, **Read** to see the result, or **Split** for both.
+> Tap the **pencil** at the top to see and edit the codes, and the **book** to read the result. **Split view** (in the ⋯ menu) shows both side by side.
 
 ## ✅ Checklists — tap to tick
 - [x] Create my account

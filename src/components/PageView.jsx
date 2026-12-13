@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import Editor from './Editor.jsx';
 import Preview, { toggleTaskAt } from './Preview.jsx';
 import InsertMenu from './InsertMenu.jsx';
 import Connections from './Connections.jsx';
 import { updatePage, createPage } from '../lib/actions.js';
 import { saveAttachment } from '../lib/attachments.js';
+import { outlineOf, extractWikiLinks } from '../lib/markdown.js';
+import { jumpTo, takePendingJump } from '../lib/jump.js';
+import Menu from './Menu.jsx';
+import Icon from './Icons.jsx';
 
 const MODES = [
   { id: 'edit', label: 'Write', icon: '✏️' },
@@ -12,7 +16,36 @@ const MODES = [
   { id: 'read', label: 'Read', icon: '👁' },
 ];
 
-export default function PageView({ page, notebook, crumbs, children, onOpen, onWikiLink, mode, setMode, allPages, notebooks }) {
+/** The page's headings; pick one to jump to it. */
+function Contents({ text, onJump }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const items = useMemo(() => (open ? outlineOf(text) : []), [open, text]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [open]);
+  const min = Math.min(...items.map((i) => i.level), 6);
+  return (
+    <div className="contents" ref={ref}>
+      <button className="icon-btn hd" title="Contents" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="list" /></button>
+      {open && (
+        <div className="contents-pop">
+          <div className="contents-title">Contents</div>
+          {!items.length && <div className="muted small pad">No headings on this page yet. Start a line with # to add one.</div>}
+          {items.map((h, i) => (
+            <button key={i} className="contents-item" style={{ paddingLeft: 10 + (h.level - min) * 14 }}
+              onClick={() => { setOpen(false); onJump(h.text); }}>{h.text}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function PageView({ page, notebook, crumbs, children, onOpen, onWikiLink, mode, setMode, allPages, notebooks, nav }) {
   const [draft, setDraft] = useState(page.content);
   const [title, setTitle] = useState(page.title);
   const editorRef = useRef(null);
@@ -87,6 +120,29 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
     }
   };
 
+  // Arriving from a [[Page#Heading]] link: scroll to that heading.
+  useEffect(() => {
+    const h = takePendingJump();
+    if (!h) return;
+    if (mode === 'edit') setMode('read');
+    setTimeout(() => jumpTo(h), 160);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page.id]);
+
+  const jump = (heading) => {
+    if (mode === 'edit') { setMode('read'); setTimeout(() => jumpTo(heading), 160); } else jumpTo(heading);
+  };
+
+  const stats = useMemo(() => {
+    const words = (draft.match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length;
+    const t = page.title.trim().toLowerCase();
+    const backlinks = allPages.filter((p) => !p.deleted && p.id !== page.id && extractWikiLinks(p.content).some((x) => x.toLowerCase() === t)).length;
+    return { words, chars: draft.length, backlinks };
+  }, [draft, allPages, page.id, page.title]);
+
+  const reading = mode === 'read';
+  const toggleEdit = () => setMode(reading ? 'edit' : 'read');
+
   const commitTitle = () => {
     const t = title.trim() || 'Untitled';
     if (t !== page.title) updatePage(page.id, { title: t });
@@ -100,16 +156,22 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
   return (
     <div className="page">
       <div className="page-bar">
+        <div className="hist">
+          <button className="icon-btn hd" title="Back" disabled={!nav?.canBack} onClick={nav?.back}><Icon name="back" /></button>
+          <button className="icon-btn hd" title="Forward" disabled={!nav?.canFwd} onClick={nav?.fwd}><Icon name="forward" /></button>
+        </div>
         <div className="crumbs">
-          <span className="crumb">{notebook?.icon} {notebook?.title}</span>
+          <span className="crumb"><span className="crumb-ico">{notebook?.icon} </span>{notebook?.title}</span>
           {crumbs.map((c) => (
             <span key={c.id}>
-              <span className="crumb-sep">›</span>
+              <span className="crumb-sep">/</span>
               <button className="crumb link" onClick={() => onOpen(c.id)}>{c.title}</button>
             </span>
           ))}
+          <span><span className="crumb-sep">/</span><span className="crumb here">{page.title}</span></span>
         </div>
         <div className="page-tools">
+          <Contents text={draft} onJump={jump} />
           <InsertMenu onPick={insert} />
           <div className="seg">
             {MODES.map((m) => (
@@ -118,6 +180,19 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
               </button>
             ))}
           </div>
+          <button className="icon-btn hd view-toggle" onClick={toggleEdit}
+            title={reading ? 'Edit this page' : 'Switch to reading view'}>
+            <Icon name={reading ? 'edit' : 'book'} />
+          </button>
+          <span className="more-menu">
+            <Menu trigger={<Icon name="more" />} items={[
+              { icon: '👁', label: 'Reading view', onClick: () => setMode('read') },
+              { icon: '✏️', label: 'Editing view', onClick: () => setMode('edit') },
+              { icon: '◫', label: 'Split view', onClick: () => setMode('split') },
+              { icon: '😀', label: 'Change page icon', onClick: changeIcon },
+              { icon: '📄', label: 'Add subpage', onClick: async () => onOpen((await createPage(page.notebook_id, page.id)).id) },
+            ]} />
+          </span>
         </div>
       </div>
 
@@ -162,6 +237,13 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
             <Connections page={page} pages={allPages} notebooks={notebooks} onOpen={onOpen} />
           </div>
         )}
+      </div>
+      <div className="status-bar">
+        <button onClick={() => document.querySelector('.connections')?.scrollIntoView({ behavior: 'smooth' })}>
+          {stats.backlinks} backlink{stats.backlinks === 1 ? '' : 's'}
+        </button>
+        <span>{stats.words.toLocaleString()} words</span>
+        <span className="sb-chars">{stats.chars.toLocaleString()} characters</span>
       </div>
       <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={onPickImages} />
     </div>

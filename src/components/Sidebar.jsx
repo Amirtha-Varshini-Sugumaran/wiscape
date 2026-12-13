@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import Menu, { Modal } from './Menu.jsx';
+import Icon from './Icons.jsx';
 import {
   createNotebook, updateNotebook, deleteNotebook, createPage, updatePage,
   deletePage, movePage, between, restorePage, restoreNotebook,
@@ -17,12 +18,13 @@ function useCollapsed() {
     localStorage.setItem('wiscape:collapsed', JSON.stringify([...n]));
     return n;
   });
-  return [set, toggle];
+  const setAll = (ids) => { localStorage.setItem('wiscape:collapsed', JSON.stringify(ids)); setSet(new Set(ids)); };
+  return [set, toggle, setAll];
 }
 
-export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, view, onNav, onImport }) {
+export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, view, onNav, onImport, onNewNote }) {
   const graphOpen = view !== 'page';
-  const [collapsed, toggle] = useCollapsed();
+  const [collapsed, toggle, setAllCollapsed] = useCollapsed();
   const [editing, setEditing] = useState(null); // id being renamed
   const [moving, setMoving] = useState(null); // page being moved
   const [query, setQuery] = useState('');
@@ -101,7 +103,8 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
           onDragLeave={() => drag && drag.over === p.id && setDrag({ ...drag, over: null })}
           onDrop={(e) => { e.preventDefault(); onDrop(p); }}
           onDragEnd={() => setDrag(null)}
-          onClick={() => editing !== p.id && onOpen(p.id)}
+          onClick={(e) => editing !== p.id && onOpen(p.id, { newTab: e.ctrlKey || e.metaKey })}
+          onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onOpen(p.id, { newTab: true }); } }}
         >
           <button className={`caret ${kids.length ? '' : 'invisible'}`} onClick={(e) => { e.stopPropagation(); toggle(p.id); }}>
             {isOpen ? '▾' : '▸'}
@@ -113,6 +116,7 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
           <span className="row-actions">
             <button className="icon-btn" title="Add subpage" onClick={(e) => { e.stopPropagation(); addPage(p.notebook_id, p.id); }}>＋</button>
             <Menu items={[
+              { icon: '🗂', label: 'Open in new tab', onClick: () => onOpen(p.id, { newTab: true }) },
               { icon: '✏️', label: 'Rename', onClick: () => setEditing(p.id) },
               { icon: '📄', label: 'Add subpage', onClick: () => addPage(p.notebook_id, p.id) },
               { icon: '📂', label: 'Move to…', onClick: () => setMoving(p) },
@@ -120,7 +124,7 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
             ]} />
           </span>
         </div>
-        {isOpen && kids.length > 0 && renderPages(`p:${p.id}`, depth + 1)}
+        {isOpen && kids.length > 0 && <div className="tree-kids" style={{ '--d': depth }}>{renderPages(`p:${p.id}`, depth + 1)}</div>}
       </div>
     );
   });
@@ -130,6 +134,13 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
       <div className="brand">
         <img src={ICON} alt="" className="brand-logo" />
         <span className="brand-name">Wiscape</span>
+      </div>
+
+      <div className="explorer-bar">
+        <button className="icon-btn" title="New note" onClick={onNewNote}><Icon name="edit" /></button>
+        <button className="icon-btn" title="New notebook" onClick={addNotebook}><Icon name="folderPlus" /></button>
+        <button className="icon-btn" title="Collapse all" onClick={() => setAllCollapsed([...liveNbs.map((n) => n.id), ...live.map((p) => p.id)])}><Icon name="collapse" /></button>
+        <button className="icon-btn" title="Expand all" onClick={() => setAllCollapsed([])}><Icon name="expand" /></button>
       </div>
 
       <div className="search">
@@ -147,7 +158,7 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
           <div className="results">
             {results.length === 0 && <div className="muted pad">No matches</div>}
             {results.map((p) => (
-              <div key={p.id} className={`tree-row ${currentId === p.id ? 'active' : ''}`} onClick={() => onOpen(p.id)} style={{ paddingLeft: 10 }}>
+              <div key={p.id} className={`tree-row ${currentId === p.id ? 'active' : ''}`} onClick={(e) => onOpen(p.id, { newTab: e.ctrlKey || e.metaKey })} style={{ paddingLeft: 10 }}>
                 <span className="row-icon">{p.icon || '📄'}</span><span className="row-title">{p.title}</span>
               </div>
             ))}
@@ -183,7 +194,7 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
                     </span>
                   </div>
                   {isOpen && (
-                    <div className="nb-pages">
+                    <div className="nb-pages tree-kids" style={{ '--d': -0.125 }}>
                       {renderPages(`n:${nb.id}`, 1)}
                       {!(childrenOf.get(`n:${nb.id}`) || []).length && (
                         <button className="ghost-add" onClick={() => addPage(nb.id)}>＋ Add a page</button>
@@ -199,10 +210,16 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
       </div>
 
       <nav className="side-nav">
-        <button className={view === 'graph' ? 'on' : ''} onClick={() => onNav('graph')}><span>🕸</span>Graph view</button>
-        <button onClick={onImport}><span>⬆</span>Import notes</button>
-        <button onClick={() => setShowTrash(true)}><span>🗑</span>Trash</button>
-        <button className={view === 'settings' ? 'on' : ''} onClick={() => onNav('settings')}><span>⚙️</span>Settings</button>
+        <button className={`ribbon-dup ${view === 'graph' ? 'on' : ''}`} onClick={() => onNav('graph')}><span>🕸</span>Graph view</button>
+        <button className="ribbon-dup" onClick={onImport}><span>⬆</span>Import notes</button>
+        <button className="trash-btn" onClick={() => setShowTrash(true)}><span>🗑</span>Trash</button>
+        <button className={`ribbon-dup ${view === 'settings' ? 'on' : ''}`} onClick={() => onNav('settings')}><span>⚙️</span>Settings</button>
+        <div className="vault-bar">
+          <span className="vault-name">Wiscape</span>
+          <span className="vault-sync">{footer}</span>
+          <button className="icon-btn" title="Trash" onClick={() => setShowTrash(true)}><Icon name="trash" size={16} /></button>
+          <button className="icon-btn" title="Settings" onClick={() => onNav('settings')}><Icon name="settings" size={16} /></button>
+        </div>
         <div className="side-status">{footer}</div>
       </nav>
 

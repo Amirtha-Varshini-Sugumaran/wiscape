@@ -8,6 +8,10 @@ const THEMES = [
   { id: 'light', label: 'Light', icon: '☀️' },
   { id: 'system', label: 'Match device', icon: '📱' },
 ];
+const LOOKS = [
+  { id: 'studio', label: 'Classic', icon: '🗒' },
+  { id: 'alpine', label: 'Alpine dusk', icon: '🏔' },
+];
 const MODES = [
   { id: 'edit', label: 'Write', icon: '✏️' },
   { id: 'split', label: 'Split', icon: '◫' },
@@ -26,7 +30,7 @@ function Choice({ options, value, onChange }) {
   );
 }
 
-export default function Settings({ theme, setTheme, mode, setMode, sync, email, onSignOut, onImport, notebooks, pages }) {
+export default function Settings({ theme, setTheme, look, setLook, mode, setMode, sync, email, onSignOut, onImport, notebooks, pages }) {
   const [busy, setBusy] = useState('');
   const [done, setDone] = useState('');
   const stats = useMemo(() => {
@@ -50,6 +54,10 @@ export default function Settings({ theme, setTheme, mode, setMode, sync, email, 
 
         <section className="set-card">
           <h2>Appearance</h2>
+          <div className="set-row">
+            <div><b>Look</b><p className="muted small">Classic is the clean notebook layout with tabs. Alpine dusk is the green-and-gold style.</p></div>
+            <Choice options={LOOKS} value={look} onChange={setLook} />
+          </div>
           <div className="set-row">
             <div><b>Theme</b><p className="muted small">How Wiscape looks on this device.</p></div>
             <Choice options={THEMES} value={theme} onChange={setTheme} />

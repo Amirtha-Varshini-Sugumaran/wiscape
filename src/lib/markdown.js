@@ -90,7 +90,19 @@ export function remarkCallouts() {
 // [[Wiki links]]  →  clickable links to other pages
 // [[Page title|shown text]] and [[Page#Heading]] also work.
 // ---------------------------------------------------------------------------
-const WIKI = /\[\[([^\]|#\n]+)(#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/g;
+const WIKI = /\[\[([^\]|#\n]*)(#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/g;
+
+/** "Lecture 1 — Business System Analyst" → "lecture-1-business-system-analyst" */
+export function slugify(text) {
+  return String(text || '').toLowerCase().normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .trim().replace(/[\s-]+/g, '-');
+}
+
+/** Build the link target for a page and/or heading. */
+export const wikiHref = (page, heading) =>
+  `wiki:${encodeURIComponent(page || '')}${heading ? '#' + encodeURIComponent(heading) : ''}`;
 
 export function remarkWikiLinks() {
   return (tree) => {
@@ -102,13 +114,16 @@ export function remarkWikiLinks() {
       const out = [];
       let last = 0;
       for (const m of value.matchAll(WIKI)) {
-        if (m.index > last) out.push({ type: 'text', value: value.slice(last, m.index) });
         const target = m[1].trim();
+        const heading = (m[2] || '').slice(1).trim();
+        if (!target && !heading) continue;
+        if (m.index > last) out.push({ type: 'text', value: value.slice(last, m.index) });
+        const shown = m[3] || (target ? target + (heading ? ' › ' + heading : '') : heading);
         out.push({
           type: 'link',
-          url: `wiki:${encodeURIComponent(target)}`,
+          url: wikiHref(target, heading),
           data: { hProperties: { className: ['wikilink'] } },
-          children: [{ type: 'text', value: (m[3] || target + (m[2] || '')).trim() }],
+          children: [{ type: 'text', value: shown.trim() }],
         });
         last = m.index + m[0].length;
       }
@@ -120,11 +135,87 @@ export function remarkWikiLinks() {
   };
 }
 
-/** Find all [[links]] in a note (used for backlinks and graph later). */
+/** Find all [[links]] to other pages in a note (backlinks and graph). */
 export function extractWikiLinks(text) {
   const out = [];
-  for (const m of (text || '').matchAll(WIKI)) out.push(m[1].replace(/\\$/, '').trim());
+  for (const m of (text || '').matchAll(WIKI)) {
+    const t = m[1].replace(/\\$/, '').trim();
+    if (t) out.push(t);
+  }
   return out;
+}
+
+const mdText = (n) => n.type === 'text' || n.type === 'inlineCode' ? n.value : (n.children || []).map(mdText).join('');
+
+/**
+ * A list item that is only bold text matching a heading on the same page
+ * (a hand-written table of contents) becomes a link that jumps there.
+ */
+export function remarkTocLinks() {
+  return (tree) => {
+    const heads = new Map(); // slug → heading text
+    visit(tree, 'heading', (h) => { const t = mdText(h); const k = slugify(t); if (k && !heads.has(k)) heads.set(k, t); });
+    if (!heads.size) return;
+    const find = (slug) => {
+      if (heads.has(slug)) return heads.get(slug);
+      // "Roles in IT Team" → heading "Roles in IT Team (BA works with)"
+      const hits = [...heads.keys()].filter((k) => k.startsWith(slug + '-'));
+      return hits.length === 1 ? heads.get(hits[0]) : null;
+    };
+    visit(tree, 'listItem', (li) => {
+      const p = li.children[0];
+      if (!p || p.type !== 'paragraph' || p.children.length !== 1) return;
+      const strong = p.children[0];
+      if (strong.type !== 'strong') return;
+      const slug = slugify(mdText(strong));
+      const target = slug && find(slug);
+      if (!target) return;
+      p.children = [{ type: 'link', url: wikiHref('', target), data: { hProperties: { className: ['wikilink', 'toc-link'] } }, children: [strong] }];
+    });
+  };
+}
+
+/** Headings outside the editor, for the Contents menu. */
+export function outlineOf(text) {
+  const out = [];
+  let fence = false;
+  for (const line of (text || '').split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) { fence = !fence; continue; }
+    if (fence) continue;
+    const m = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+    if (m) out.push({ level: m[1].length, text: m[2].replace(/[*_`]/g, '').replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2') });
+  }
+  return out;
+}
+
+const hText = (n) => n.type === 'text' ? n.value : (n.children || []).map(hText).join('');
+
+/**
+ * Give headings ids ("h-" + slug) so links can jump to them, and wrap each
+ * heading with the content under it in a <section>, so it can be folded.
+ */
+export function rehypeHeadings() {
+  return (tree) => {
+    const used = new Map();
+    visit(tree, 'element', (n) => {
+      if (!/^h[1-6]$/.test(n.tagName)) return;
+      const base = slugify(hText(n)) || 'section';
+      const k = used.get(base) || 0;
+      used.set(base, k + 1);
+      n.properties = { ...n.properties, id: 'h-' + (k ? `${base}-${k}` : base) };
+    });
+    const out = [];
+    const stack = [{ level: 0, children: out }];
+    for (const node of tree.children) {
+      const lv = node.type === 'element' && /^h[1-6]$/.test(node.tagName) ? +node.tagName[1] : 0;
+      if (!lv) { stack[stack.length - 1].children.push(node); continue; }
+      while (stack[stack.length - 1].level >= lv) stack.pop();
+      const sec = { type: 'element', tagName: 'section', properties: { className: ['fold-sec'] }, children: [node] };
+      stack[stack.length - 1].children.push(sec);
+      stack.push({ level: lv, children: sec.children });
+    }
+    tree.children = out;
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,15 +1,16 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
 import 'katex/dist/katex.min.css';
-import { remarkCallouts, remarkWikiLinks } from '../lib/markdown.js';
+import { remarkCallouts, remarkWikiLinks, remarkTocLinks, rehypeHeadings } from '../lib/markdown.js';
+import { jumpTo } from '../lib/jump.js';
 import { BlockBoundary, ChartBlock, MermaidBlock, AttachmentImage, CopyButton, useIsDark } from './Blocks.jsx';
 
-const remarkPlugins = [remarkGfm, remarkMath, remarkCallouts, remarkWikiLinks];
-const rehypePlugins = [rehypeKatex, [rehypeHighlight, { plainText: ['mermaid', 'chart', 'flowchart'] }]];
+const remarkPlugins = [remarkGfm, remarkMath, remarkCallouts, remarkWikiLinks, remarkTocLinks];
+const rehypePlugins = [rehypeKatex, [rehypeHighlight, { plainText: ['mermaid', 'chart', 'flowchart'] }], rehypeHeadings];
 
 const urlTransform = (url) =>
   url.startsWith('attachment:') || url.startsWith('wiki:') ? url : defaultUrlTransform(url);
@@ -19,8 +20,35 @@ const textOf = (children) =>
     : Array.isArray(children) ? children.map(textOf).join('')
     : children?.props ? textOf(children.props.children) : '';
 
+/** A heading plus everything under it; the arrow beside the heading folds it. */
+function FoldSection({ children }) {
+  const [folded, setFolded] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    const open = () => setFolded(false);
+    el.addEventListener('wiscape:unfold', open);
+    return () => el.removeEventListener('wiscape:unfold', open);
+  }, []);
+  return (
+    <section ref={ref} className={`fold-sec ${folded ? 'folded' : ''}`}
+      onClick={(e) => {
+        const b = e.target.closest('.fold-btn');
+        if (b && b.closest('section') === ref.current) { e.stopPropagation(); setFolded((f) => !f); }
+      }}>
+      {children}
+    </section>
+  );
+}
+
+const heading = (Tag) => function Heading({ node, children, ...rest }) {
+  return <Tag {...rest}><button type="button" className="fold-btn" aria-label="Fold or unfold this section" tabIndex={-1}>›</button>{children}</Tag>;
+};
+const HEADINGS = { h1: heading('h1'), h2: heading('h2'), h3: heading('h3'), h4: heading('h4'), h5: heading('h5'), h6: heading('h6') };
+
 function Preview({ source, onToggleTask, onWikiLink }) {
   const dark = useIsDark();
+  const rootRef = useRef(null);
 
   const components = {
     code({ className, children, node, ...rest }) {
@@ -45,11 +73,22 @@ function Preview({ source, onToggleTask, onWikiLink }) {
     img: ({ node, ...p }) => <AttachmentImage {...p} />,
     a({ href = '', children, node, ...rest }) {
       if (href.startsWith('wiki:')) {
-        const target = decodeURIComponent(href.slice(5));
-        return <a href="#" className="wikilink" onClick={(e) => { e.preventDefault(); onWikiLink?.(target); }}>{children}</a>;
+        const [pg, hd] = href.slice(5).split('#');
+        const target = decodeURIComponent(pg || '');
+        const head = hd ? decodeURIComponent(hd) : '';
+        const cls = (rest.className || 'wikilink') + (target ? '' : ' same-page');
+        return <a href={'#' + (head || target)} className={cls} onClick={(e) => {
+          e.preventDefault();
+          if (!target) jumpTo(head, rootRef.current); else onWikiLink?.(target, head);
+        }}>{children}</a>;
+      }
+      if (href.startsWith('#')) {
+        return <a href={href} className="same-page" onClick={(e) => { e.preventDefault(); jumpTo(decodeURIComponent(href.slice(1)), rootRef.current); }}>{children}</a>;
       }
       return <a href={href} target="_blank" rel="noreferrer noopener" {...rest}>{children}</a>;
     },
+    ...HEADINGS,
+    section: ({ node, children }) => <FoldSection>{children}</FoldSection>,
     table: ({ node, ...p }) => <div className="table-wrap"><table {...p} /></div>,
     input({ node, type, checked, ...rest }) {
       if (type !== 'checkbox') return <input type={type} {...rest} />;
@@ -71,7 +110,7 @@ function Preview({ source, onToggleTask, onWikiLink }) {
   };
 
   return (
-    <div className="markdown">
+    <div className="markdown" ref={rootRef}>
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}

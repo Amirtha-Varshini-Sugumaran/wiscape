@@ -11,4 +11,6 @@ document.documentElement.dataset.theme = savedTheme && savedTheme !== 'system'
   ? savedTheme
   : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
 
+document.documentElement.dataset.look = localStorage.getItem('wiscape:look') || 'studio';
+
 createRoot(document.getElementById('root')).render(<App />);
