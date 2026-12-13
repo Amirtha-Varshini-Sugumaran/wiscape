@@ -5,6 +5,8 @@ import {
   deletePage, movePage, between, restorePage, restoreNotebook,
 } from '../lib/actions.js';
 
+const ICON = import.meta.env.BASE_URL + 'icon.svg';
+
 const COLORS = ['#7c5cff', '#4f8cff', '#22c3a6', '#3ed174', '#e5c33b', '#ff8a3d', '#f25f8b', '#a0a0b8'];
 
 function useCollapsed() {
@@ -18,7 +20,8 @@ function useCollapsed() {
   return [set, toggle];
 }
 
-export default function Sidebar({ notebooks, pages, currentId, onOpen, footer }) {
+export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, view, onNav, onImport }) {
+  const graphOpen = view !== 'page';
   const [collapsed, toggle] = useCollapsed();
   const [editing, setEditing] = useState(null); // id being renamed
   const [moving, setMoving] = useState(null); // page being moved
@@ -90,7 +93,7 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer })
     return (
       <div key={p.id}>
         <div
-          className={`tree-row ${currentId === p.id ? 'active' : ''} ${dz}`}
+          className={`tree-row ${currentId === p.id && !graphOpen ? 'active' : ''} ${dz}`}
           style={{ paddingLeft: 8 + depth * 16 }}
           draggable={editing !== p.id}
           onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; setDrag({ id: p.id }); }}
@@ -125,7 +128,7 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer })
   return (
     <aside className="sidebar">
       <div className="brand">
-        <img src="/icon.svg" alt="" className="brand-logo" />
+        <img src={ICON} alt="" className="brand-logo" />
         <span className="brand-name">Wiscape</span>
       </div>
 
@@ -133,6 +136,12 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer })
         <input placeholder="🔍 Search notes…" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
 
+      {!results && (
+        <div className="section-head">
+          <span>Notebooks</span>
+          <button className="icon-btn" title="New notebook" onClick={addNotebook}>＋</button>
+        </div>
+      )}
       <div className="tree">
         {results ? (
           <div className="results">
@@ -185,12 +194,17 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer })
               );
             })}
             <button className="ghost-add strong" onClick={addNotebook}>＋ New notebook</button>
-            <button className="ghost-add" onClick={() => setShowTrash(true)}>🗑 Trash</button>
           </>
         )}
       </div>
 
-      <div className="side-foot">{footer}</div>
+      <nav className="side-nav">
+        <button className={view === 'graph' ? 'on' : ''} onClick={() => onNav('graph')}><span>🕸</span>Graph view</button>
+        <button onClick={onImport}><span>⬆</span>Import notes</button>
+        <button onClick={() => setShowTrash(true)}><span>🗑</span>Trash</button>
+        <button className={view === 'settings' ? 'on' : ''} onClick={() => onNav('settings')}><span>⚙️</span>Settings</button>
+        <div className="side-status">{footer}</div>
+      </nav>
 
       {moving && (
         <MoveDialog page={moving} notebooks={liveNbs} childrenOf={childrenOf}

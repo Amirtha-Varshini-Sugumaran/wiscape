@@ -86,8 +86,33 @@ $$
 $$
 
 ## 🔗 Links between pages
-Link to another page like this: [[My first page]]. Click it and Wiscape creates the page if it doesn't exist yet.
+Link to another page by writing its name in double brackets: [[Linking pages]] or [[Graph view tour]]. Tap a link to jump there. A link to a page that doesn't exist yet creates it.
 
 ---
 Use **＋ Insert** at the top for all of these — no need to remember any codes.
 `;
+
+// Two small linked pages so the graph view has something to show on day one.
+export const SAMPLE_PAGES = [
+  ['Linking pages', '🔗', `> [!tip] How links work
+> Write a page name inside double brackets and it becomes a link.
+
+- Back to the [[Welcome to Wiscape]] page
+- See the links drawn as a map in the [[Graph view tour]]
+- Show different words: [[Graph view tour|open the map]]
+
+Every page lists what links to it under **Connections** at the bottom.
+`],
+  ['Graph view tour', '🕸', `> [!note] Your notes as a map
+> Open **🕸 Graph view** in the sidebar. Every page is a dot and every link is a line.
+
+| Do this | What happens |
+| --- | --- |
+| Tap a dot | Opens that page |
+| Drag a dot | Moves it around |
+| Pinch or scroll | Zooms in and out |
+| Hover a dot | Highlights its connections |
+
+This page links back to [[Linking pages]] and [[Welcome to Wiscape]].
+`],
+];

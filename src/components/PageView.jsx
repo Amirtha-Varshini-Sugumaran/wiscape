@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import Editor from './Editor.jsx';
 import Preview, { toggleTaskAt } from './Preview.jsx';
 import InsertMenu from './InsertMenu.jsx';
+import Connections from './Connections.jsx';
 import { updatePage, createPage } from '../lib/actions.js';
 import { saveAttachment } from '../lib/attachments.js';
 
@@ -11,7 +12,7 @@ const MODES = [
   { id: 'read', label: 'Read', icon: '👁' },
 ];
 
-export default function PageView({ page, notebook, crumbs, children, onOpen, onWikiLink, mode, setMode }) {
+export default function PageView({ page, notebook, crumbs, children, onOpen, onWikiLink, mode, setMode, allPages, notebooks }) {
   const [draft, setDraft] = useState(page.content);
   const [title, setTitle] = useState(page.title);
   const editorRef = useRef(null);
@@ -158,6 +159,7 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
                 </div>
               </div>
             )}
+            <Connections page={page} pages={allPages} notebooks={notebooks} onOpen={onOpen} />
           </div>
         )}
       </div>
