@@ -46,7 +46,7 @@ export function GraphCanvas({ pages, notebooks, currentId, onOpen, focusId = nul
     if (!showOrphans && !focusId) live = live.filter((p) => degree.get(p.id));
     const ns = live.map((p) => ({
       id: p.id, title: p.title, icon: p.icon,
-      color: nbOk.get(p.notebook_id)?.color || '#7c5cff',
+      color: nbOk.get(p.notebook_id)?.color || '#4e8c74',
       degree: degree.get(p.id) || 0,
     }));
     const nid = new Set(ns.map((n) => n.id));
@@ -87,8 +87,8 @@ export function GraphCanvas({ pages, notebooks, currentId, onOpen, focusId = nul
     };
 
     const col = dark
-      ? { bg: 'transparent', line: 'rgba(200,200,230,0.22)', lineHi: '#a68bff', text: '#d8d8e4', dim: 0.18 }
-      : { bg: 'transparent', line: 'rgba(60,60,90,0.22)', lineHi: '#7c5cff', text: '#33333d', dim: 0.2 };
+      ? { bg: 'transparent', line: 'rgba(141,184,159,0.22)', lineHi: '#d4a24c', text: '#c9d2cb', dim: 0.18 }
+      : { bg: 'transparent', line: 'rgba(29,42,37,0.2)', lineHi: '#2e5e4e', text: '#33423b', dim: 0.2 };
 
     function draw() {
       ctx.clearRect(0, 0, W, H);
@@ -117,7 +117,7 @@ export function GraphCanvas({ pages, notebooks, currentId, onOpen, focusId = nul
         }
       }
       // Labels: bigger nodes, hovered ones, or when zoomed in.
-      ctx.font = `${12 / Math.max(view.k, 0.6)}px Inter, system-ui, sans-serif`;
+      ctx.font = `${12 / Math.max(view.k, 0.6)}px Manrope, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillStyle = col.text;
       for (const n of nodes) {

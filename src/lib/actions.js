@@ -13,7 +13,7 @@ async function nextPosition(table, filter) {
 export async function createNotebook(title = 'New notebook', extra = {}) {
   const t = now();
   const nb = {
-    id: uid(), title, icon: '📓', color: '#7c5cff',
+    id: uid(), title, icon: '📓', color: '#4e8c74',
     position: await nextPosition('notebooks', () => true),
     deleted: 0, dirty: 1, created_at: t, updated_at: t, ...extra,
   };

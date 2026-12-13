@@ -21,7 +21,7 @@ export class BlockBoundary extends Component {
   }
 }
 
-const PALETTE = ['#7c5cff', '#22c3a6', '#ff8a3d', '#f25f8b', '#4f8cff', '#e5c33b', '#a0a0b8', '#3ed174'];
+const PALETTE = ['#d4a24c', '#4e8c74', '#5b8fb0', '#c7728a', '#84b36a', '#a47fb8', '#6fb3b0', '#8a96a3'];
 
 export function ChartBlock({ source, dark }) {
   const cfg = parseChart(source);
@@ -32,14 +32,14 @@ export function ChartBlock({ source, dark }) {
     return <div className="block-error">Chart needs at least one data row, e.g. <code>Hours: 2, 3, 1</code></div>;
   }
   const round = ['pie', 'doughnut', 'polarArea'].includes(cfg.type);
-  const text = dark ? '#d8d8e4' : '#33333d';
+  const text = dark ? '#c9d2cb' : '#33423b';
   const grid = dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
   const data = {
     labels: cfg.labels.length ? cfg.labels : cfg.datasets[0].data.map((_, i) => `${i + 1}`),
     datasets: cfg.datasets.map((d, i) => ({
       ...d,
       backgroundColor: round ? d.data.map((_, j) => PALETTE[j % PALETTE.length]) : PALETTE[i % PALETTE.length] + (cfg.type === 'line' || cfg.type === 'radar' ? '33' : 'cc'),
-      borderColor: round ? (dark ? '#1e1e26' : '#fff') : PALETTE[i % PALETTE.length],
+      borderColor: round ? (dark ? '#0f1613' : '#f7f9f6') : PALETTE[i % PALETTE.length],
       borderWidth: 2, tension: 0.35, fill: cfg.type === 'radar', borderRadius: cfg.type === 'bar' ? 6 : 0,
     })),
   };
@@ -69,9 +69,27 @@ let mermaidTheme = null;
 async function getMermaid(dark) {
   if (!mermaidPromise) mermaidPromise = import('mermaid').then((m) => m.default);
   const mermaid = await mermaidPromise;
-  const theme = dark ? 'dark' : 'default';
+  const theme = dark ? 'dark' : 'light';
   if (mermaidTheme !== theme) {
-    mermaid.initialize({ startOnLoad: false, theme, securityLevel: 'strict', fontFamily: 'inherit' });
+    // Alpine dusk colours for every diagram.
+    const v = dark
+      ? { background: '#0f1613', primaryColor: '#1f3a30', primaryTextColor: '#e8ece5', primaryBorderColor: '#4e8c74', lineColor: '#8db89f',
+          secondaryColor: '#3a2f18', tertiaryColor: '#1b2621', textColor: '#e8ece5', mainBkg: '#1f3a30', nodeBorder: '#4e8c74',
+          clusterBkg: '#141d19', edgeLabelBackground: '#141d19', git0: '#4e8c74', cScale0: '#1f3a30', cScale1: '#3a2f18', cScale2: '#1d3340' }
+      : { background: '#f7f9f6', primaryColor: '#dcebe2', primaryTextColor: '#1d2a25', primaryBorderColor: '#2e5e4e', lineColor: '#4d5d55',
+          secondaryColor: '#f3e6c9', tertiaryColor: '#eef2ee', textColor: '#1d2a25', mainBkg: '#dcebe2', nodeBorder: '#2e5e4e',
+          clusterBkg: '#eef2ee', edgeLabelBackground: '#f7f9f6', cScale0: '#dcebe2', cScale1: '#f3e6c9', cScale2: '#dbe8f0' };
+    // Mind maps and timelines colour each branch from this landscape palette.
+    const scale = dark
+      ? ['#1f3a30', '#3a2f18', '#1d3340', '#2e2338', '#3a2128', '#26341d', '#1b3433', '#2a2f35']
+      : ['#dcebe2', '#f3e6c9', '#dbe8f0', '#ece2f1', '#f3dde3', '#e3eed6', '#d9eeed', '#e4e8ec'];
+    for (let i = 0; i < 12; i++) {
+      v['cScale' + i] = scale[i % scale.length];
+      v['cScaleLabel' + i] = dark ? '#e8ece5' : '#1d2a25';
+      v['cScalePeer' + i] = dark ? '#8db89f' : '#2e5e4e';
+    }
+    v.darkMode = dark;
+    mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { ...v, fontFamily: 'Manrope, system-ui, sans-serif' }, securityLevel: 'strict' });
     mermaidTheme = theme;
   }
   return mermaid;

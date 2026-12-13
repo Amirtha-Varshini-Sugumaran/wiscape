@@ -7,7 +7,7 @@ import {
 
 const ICON = import.meta.env.BASE_URL + 'icon.svg';
 
-const COLORS = ['#7c5cff', '#4f8cff', '#22c3a6', '#3ed174', '#e5c33b', '#ff8a3d', '#f25f8b', '#a0a0b8'];
+const COLORS = ['#4e8c74', '#d4a24c', '#5b8fb0', '#a47fb8', '#c7728a', '#84b36a', '#6fb3b0', '#8a96a3'];
 
 function useCollapsed() {
   const [set, setSet] = useState(() => new Set(JSON.parse(localStorage.getItem('wiscape:collapsed') || '[]')));

@@ -12,6 +12,8 @@
     "@codemirror/lang-markdown": "6.5.3",
     "@codemirror/language-data": "6.5.2",
     "@codemirror/view": "6.44.3",
+    "@fontsource-variable/fraunces": "5.3.2",
+    "@fontsource-variable/manrope": "5.3.2",
     "@supabase/supabase-js": "2.120.0",
     "@uiw/react-codemirror": "4.25.14",
     "chart.js": "4.6.3",
