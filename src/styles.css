@@ -230,15 +230,15 @@ input { font: inherit; color: inherit; }
 /* Callout boxes */
 .callout { --callout: #7c8cff; margin: 1em 0; border-radius: 10px; border-left: 4px solid var(--callout);
   background: color-mix(in srgb, var(--callout) 11%, transparent); overflow: hidden; }
-.callout-title { display: flex; align-items: center; gap: 8px; padding: 9px 14px; font-weight: 650; color: var(--callout); }
-.callout-title::before { content: var(--icon, "📝"); font-size: 15px; }
+.callout-title { display: block; padding: 9px 14px; font-weight: 650; color: var(--callout); line-height: 1.5; }
+.callout-title::before { content: var(--icon, "📝"); font-size: 15px; margin-right: 8px; }
 .callout[data-icon] > .callout-title::before { content: attr(data-icon); }
 .callout-content { padding: 0 16px 8px; color: var(--text); }
 .callout-content > :first-child { margin-top: 0; }
 .callout-content > :last-child { margin-bottom: 6px; }
 details.callout > summary { cursor: pointer; list-style: none; }
 details.callout > summary::-webkit-details-marker { display: none; }
-details.callout > summary::after { content: "▸"; margin-left: auto; transition: transform .2s; }
+details.callout > summary::after { content: "▸"; float: right; transition: transform .2s; }
 details.callout[open] > summary::after { transform: rotate(90deg); }
 .callout-note      { --callout: #6c8cff; --icon: "📝"; }
 .callout-info      { --callout: #4fb3ff; --icon: "ℹ️"; }
