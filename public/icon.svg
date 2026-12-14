@@ -1,38 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#8b5cf6"/>
-      <stop offset=".55" stop-color="#d946ef"/>
-      <stop offset="1" stop-color="#fb923c"/>
-    </linearGradient>
-    <linearGradient id="peak" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#fde7f7"/>
-    </linearGradient>
-    <linearGradient id="hill" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#4c1d95" stop-opacity=".55"/>
-      <stop offset="1" stop-color="#9d174d" stop-opacity=".45"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <circle cx="392" cy="126" r="40" fill="#fde68a" opacity=".9"/>
-  <path d="M40 392 L172 226 L238 300 L330 158 L472 392 Z" fill="url(#hill)"/>
-  <path d="M330 158 L372 222 L350 214 L330 236 L310 212 L290 218 Z" fill="url(#peak)"/>
-  <g stroke="#ffffff" stroke-width="11" stroke-linecap="round" opacity=".95">
-    <line x1="172" y1="226" x2="330" y2="158"/>
-    <line x1="238" y1="300" x2="330" y2="158"/>
-    <line x1="172" y1="226" x2="238" y2="300"/>
+  <rect width="512" height="512" rx="112" fill="#ffffff"/>
+  <rect x="6" y="6" width="500" height="500" rx="106" fill="none" stroke="#e6e6e6" stroke-width="4"/>
+  <!-- a cut gem: crown on top, pavilion below -->
+  <g stroke="#0b0b0b" stroke-width="10" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M168 128 H344 L420 212 L256 412 L92 212 Z" fill="#ffffff"/>
+    <path d="M168 128 L208 212 L256 128 L304 212 L344 128" fill="none"/>
+    <path d="M92 212 H420" fill="none"/>
+    <path d="M208 212 L256 412 L304 212" fill="none"/>
   </g>
-  <g fill="#ffffff">
-    <circle cx="172" cy="226" r="21"/>
-    <circle cx="238" cy="300" r="17"/>
-    <circle cx="330" cy="158" r="25"/>
+  <path d="M168 128 L208 212 L92 212 Z" fill="#0b0b0b"/>
+  <path d="M256 128 L304 212 L208 212 Z" fill="#3a3a3a"/>
+  <path d="M344 128 L420 212 L304 212 Z" fill="#8a8a8a"/>
+  <path d="M92 212 L208 212 L256 412 Z" fill="#1c1c1c"/>
+  <path d="M304 212 L420 212 L256 412 Z" fill="#bdbdbd"/>
+  <g stroke="#0b0b0b" stroke-width="10" stroke-linejoin="round" fill="none">
+    <path d="M168 128 H344 L420 212 L256 412 L92 212 Z"/>
+    <path d="M168 128 L208 212 L256 128 L304 212 L344 128 M92 212 H420 M208 212 L256 412 L304 212"/>
   </g>
-  <g fill="#fde68a">
-    <circle cx="172" cy="226" r="9"/>
-    <circle cx="238" cy="300" r="7"/>
-    <circle cx="330" cy="158" r="11"/>
-  </g>
-  <path d="M40 424c86-34 166 8 246-12s130-36 186-18" fill="none" stroke="#ffffff" stroke-opacity=".45" stroke-width="8" stroke-linecap="round"/>
-  <path d="M40 458c86-28 168 12 250-8s128-32 182-14" fill="none" stroke="#ffffff" stroke-opacity=".28" stroke-width="7" stroke-linecap="round"/>
+  <path d="M380 92 l7 18 18 7 -18 7 -7 18 -7 -18 -18 -7 18 -7 z" fill="#0b0b0b"/>
+  <path d="M120 360 l5 12 12 5 -12 5 -5 12 -5 -12 -12 -5 12 -5 z" fill="#0b0b0b"/>
 </svg>

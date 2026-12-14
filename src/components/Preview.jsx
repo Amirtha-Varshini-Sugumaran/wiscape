@@ -5,15 +5,15 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
 import 'katex/dist/katex.min.css';
-import { remarkCallouts, remarkWikiLinks, remarkTocLinks, rehypeHeadings } from '../lib/markdown.js';
+import { remarkCallouts, remarkWikiLinks, remarkTocLinks, rehypeHeadings, remarkHighlights, remarkTags } from '../lib/markdown.js';
 import { jumpTo } from '../lib/jump.js';
 import { BlockBoundary, ChartBlock, MermaidBlock, AttachmentImage, CopyButton, useIsDark } from './Blocks.jsx';
 
-const remarkPlugins = [remarkGfm, remarkMath, remarkCallouts, remarkWikiLinks, remarkTocLinks];
+const remarkPlugins = [remarkGfm, remarkMath, remarkCallouts, remarkWikiLinks, remarkTocLinks, remarkHighlights, remarkTags];
 const rehypePlugins = [rehypeKatex, [rehypeHighlight, { plainText: ['mermaid', 'chart', 'flowchart'] }], rehypeHeadings];
 
 const urlTransform = (url) =>
-  url.startsWith('attachment:') || url.startsWith('wiki:') ? url : defaultUrlTransform(url);
+  url.startsWith('attachment:') || url.startsWith('wiki:') || url.startsWith('tag:') ? url : defaultUrlTransform(url);
 
 const textOf = (children) =>
   typeof children === 'string' ? children
@@ -46,7 +46,7 @@ const heading = (Tag) => function Heading({ node, children, ...rest }) {
 };
 const HEADINGS = { h1: heading('h1'), h2: heading('h2'), h3: heading('h3'), h4: heading('h4'), h5: heading('h5'), h6: heading('h6') };
 
-function Preview({ source, onToggleTask, onWikiLink }) {
+function Preview({ source, onToggleTask, onWikiLink, onTag }) {
   const dark = useIsDark();
   const rootRef = useRef(null);
 
@@ -81,6 +81,9 @@ function Preview({ source, onToggleTask, onWikiLink }) {
           e.preventDefault();
           if (!target) jumpTo(head, rootRef.current); else onWikiLink?.(target, head);
         }}>{children}</a>;
+      }
+      if (href.startsWith('tag:')) {
+        return <a href={'#' + href.slice(4)} className="tag" onClick={(e) => { e.preventDefault(); onTag?.(href.slice(4)); }}>{children}</a>;
       }
       if (href.startsWith('#')) {
         return <a href={href} className="same-page" onClick={(e) => { e.preventDefault(); jumpTo(decodeURIComponent(href.slice(1)), rootRef.current); }}>{children}</a>;

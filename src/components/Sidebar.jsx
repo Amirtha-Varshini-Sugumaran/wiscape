@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { tagsOf } from '../lib/markdown.js';
 import Menu, { Modal } from './Menu.jsx';
 import Icon from './Icons.jsx';
 import { VaultSwitcher } from './Vaults.jsx';
@@ -57,7 +58,7 @@ function useCollapsed() {
   return [set, toggle, setAll];
 }
 
-export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, view, onNav, onImport, onNewNote, vaultName, vaults, activeVault, onSwitchVault, onManageVaults }) {
+export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, view, onNav, onImport, onNewNote, vaultName, vaults, activeVault, onSwitchVault, onManageVaults, favourites = [], tagQuery }) {
   const [vaultMenu, setVaultMenu] = useState(false);
   const graphOpen = view !== 'page';
   const [collapsed, toggle, setAllCollapsed] = useCollapsed();
@@ -92,11 +93,27 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
     return m;
   }, [live, sort]);
 
+  const [searching, setSearching] = useState(false);
+  const [pane, setPane] = useState('files'); // files | tags
+  const tagIndex = useMemo(() => {
+    const m = new Map();
+    for (const p of live) for (const t of tagsOf(p.content)) m.set(t, (m.get(t) || 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [live]);
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return null;
+    if (/^#\S+$/.test(q)) {
+      const t = q.slice(1);
+      return live.filter((p) => tagsOf(p.content).some((x) => x === t || x.startsWith(t + '/'))).slice(0, 200);
+    }
     return live.filter((p) => p.title.toLowerCase().includes(q) || (p.content || '').toLowerCase().includes(q)).slice(0, 50);
   }, [query, live]);
+  useEffect(() => {
+    if (!tagQuery) return;
+    setPane('files'); setSearching(true); setQuery(tagQuery.q);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tagQuery]);
 
   const addPage = async (nbId, parentId = null) => {
     const p = await createPage(nbId, parentId);
@@ -113,7 +130,6 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
     e.preventDefault();
     btn.click();
   };
-  const [searching, setSearching] = useState(false);
   const allCollapsed = liveNbs.length > 0 && liveNbs.every((n) => collapsed.has(n.id));
 
   const addNotebook = async () => {
@@ -193,8 +209,9 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
       </div>
 
       <div className="side-tabs">
-        <button className={`icon-btn ${!searching ? 'on' : ''}`} title="Files" onClick={() => { setSearching(false); setQuery(''); }}><Icon name="files" /></button>
-        <button className={`icon-btn ${searching ? 'on' : ''}`} title="Search" onClick={() => { setSearching(true); setTimeout(() => document.querySelector('.search input')?.focus(), 30); }}><Icon name="search" /></button>
+        <button className={`icon-btn ${!searching && pane === 'files' ? 'on' : ''}`} title="Files" onClick={() => { setPane('files'); setSearching(false); setQuery(''); }}><Icon name="files" /></button>
+        <button className={`icon-btn ${searching ? 'on' : ''}`} title="Search" onClick={() => { setPane('files'); setSearching(true); setTimeout(() => document.querySelector('.search input')?.focus(), 30); }}><Icon name="search" /></button>
+        <button className={`icon-btn ${pane === 'tags' && !searching ? 'on' : ''}`} title="Tags" onClick={() => { setSearching(false); setQuery(''); setPane('tags'); }}><Icon name="tag" /></button>
         <button className="icon-btn" title="Graph view" onClick={() => onNav('graph')}><Icon name="graph" /></button>
       </div>
 
@@ -210,7 +227,7 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
       </div>
 
       <div className={`search ${searching ? 'searching' : ''}`}>
-        <input placeholder="Search notes…" value={query} onFocus={() => setSearching(true)} onChange={(e) => setQuery(e.target.value)} />
+        <input placeholder="Search notes… (or #tag)" value={query} onFocus={() => setSearching(true)} onChange={(e) => setQuery(e.target.value)} />
       </div>
 
       {!results && (
@@ -223,8 +240,19 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
         </div>
       )}
       <div className="tree">
-        {results ? (
+        {pane === 'tags' && !results ? (
+          <div className="tag-pane">
+            <div className="pane-title">Tags</div>
+            {!tagIndex.length && <div className="muted small pad">No tags yet. Write <b>#something</b> in any note to tag it.</div>}
+            {tagIndex.map(([t, n]) => (
+              <button key={t} className="tag-row" onClick={() => { setPane('files'); setSearching(true); setQuery('#' + t); }}>
+                <span className="tag">#{t}</span><span className="tag-n">{n}</span>
+              </button>
+            ))}
+          </div>
+        ) : results ? (
           <div className="results">
+            {query.trim().startsWith('#') && <div className="pane-title">Notes tagged {query.trim()} <button className="link-btn" onClick={() => setQuery('')}>clear</button></div>}
             {results.length === 0 && <div className="muted pad">No matches</div>}
             {results.map((p) => (
               <div key={p.id} className={`tree-row ${currentId === p.id ? 'active' : ''}`} onClick={(e) => onOpen(p.id, { newTab: e.ctrlKey || e.metaKey })} style={{ paddingLeft: 10 }}>
@@ -234,20 +262,35 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
           </div>
         ) : (
           <>
+            {favourites.length > 0 && (
+              <div className="fav-section">
+                <div className="pane-title"><Icon name="star" size={13} /> Starred</div>
+                {favourites.map((p) => (
+                  <div key={p.id} className={`tree-row fav-row ${currentId === p.id && !graphOpen ? 'active' : ''}`} style={{ paddingLeft: 14 }}
+                    onClick={(e) => onOpen(p.id, { newTab: e.ctrlKey || e.metaKey })}>
+                    <span className="row-icon">{p.icon || '📄'}</span><span className="row-title">{p.title}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             {liveNbs.map((nb) => {
               const isOpen = !collapsed.has(nb.id);
               const dropTop = drag && drag.over === `nb:${nb.id}`;
               return (
                 <div key={nb.id} className="notebook">
                   <div
-                    className={`nb-row ${dropTop ? 'drop-inside' : ''}`}
+                    className={`nb-row ${dropTop ? 'drop-inside' : ''} ${currentId === 'nb:' + nb.id && !graphOpen ? 'active' : ''}`}
                     style={{ '--nb': nb.color }}
-                    onClick={() => toggle(nb.id)}
+                    onClick={(e) => {
+                      if (e.target.closest('.caret')) { toggle(nb.id); return; }
+                      onOpen('nb:' + nb.id, { newTab: e.ctrlKey || e.metaKey });
+                      if (collapsed.has(nb.id)) toggle(nb.id);
+                    }}
                     onContextMenu={openRowMenu}
                     onDragOver={(e) => { if (!drag) return; e.preventDefault(); if (drag.over !== `nb:${nb.id}`) setDrag({ ...drag, over: `nb:${nb.id}`, zone: 'inside' }); }}
                     onDrop={async (e) => { e.preventDefault(); if (drag) { await movePage(drag.id, { notebookId: nb.id, parentId: null }); setDrag(null); } }}
                   >
-                    <span className={`caret ${isOpen ? 'open' : ''}`}><Icon name="chevron" size={14} /></span>
+                    <span className={`caret ${isOpen ? 'open' : ''}`} title={isOpen ? 'Collapse' : 'Expand'}><Icon name="chevron" size={14} /></span>
                     <span className="row-icon">{nb.icon || '📓'}</span>
                     {editing === nb.id
                       ? <RenameInput value={nb.title} onDone={(t) => { setEditing(null); if (t) updateNotebook(nb.id, { title: t }); }} />
@@ -255,6 +298,7 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
                     <span className="row-actions">
                       <button className="icon-btn" title="Add page" onClick={(e) => { e.stopPropagation(); addPage(nb.id); }}>＋</button>
                       <Menu items={[
+                        { icon: '📑', label: 'Open notebook index', onClick: () => onOpen('nb:' + nb.id) },
                         { icon: '📄', label: 'Add page', onClick: () => addPage(nb.id) },
                         { icon: '✏️', label: 'Rename', onClick: () => setEditing(nb.id) },
                         { icon: '😀', label: 'Change icon', onClick: () => { const i = prompt('Emoji for this notebook', nb.icon); if (i) updateNotebook(nb.id, { icon: i.trim().slice(0, 4) }); } },
@@ -281,6 +325,7 @@ export default function Sidebar({ notebooks, pages, currentId, onOpen, footer, v
 
       <nav className="side-nav">
         <button className={`ribbon-dup ${view === 'graph' ? 'on' : ''}`} onClick={() => onNav('graph')}><span>🕸</span>Graph view</button>
+        <button className="ribbon-dup" onClick={() => { setSearching(false); setQuery(''); setPane(pane === 'tags' ? 'files' : 'tags'); }}><span>🏷</span>{pane === 'tags' ? 'Files' : 'Tags'}</button>
         <button className="ribbon-dup" onClick={onImport}><span>⬆</span>Import notes</button>
         <button className="trash-btn" onClick={() => setShowTrash(true)}><span>🗑</span>Trash</button>
         <div className="vault-bar">

@@ -251,3 +251,81 @@ export function parseChart(src) {
   if (cfg.type === 'polar') cfg.type = 'polarArea';
   return cfg;
 }
+
+// ---------------------------------------------------------------------------
+// Highlighter:  ==yellow text==   =={green}green text==   (Obsidian-compatible)
+// ---------------------------------------------------------------------------
+export const HIGHLIGHTS = ['yellow', 'green', 'blue', 'pink', 'purple', 'orange'];
+const HL = /==(?:\{(yellow|green|blue|pink|purple|orange|red)\})?([^=\n](?:[^\n]*?[^=\n])?)==/g;
+
+export function remarkHighlights() {
+  return (tree) => {
+    visit(tree, 'text', (node, index, parent) => {
+      if (!parent || index == null || !node.value.includes('==')) return;
+      const value = node.value;
+      const out = [];
+      let last = 0;
+      for (const m of value.matchAll(HL)) {
+        if (m.index > last) out.push({ type: 'text', value: value.slice(last, m.index) });
+        const color = m[1] === 'red' ? 'pink' : (m[1] || 'yellow');
+        out.push({
+          type: 'emphasis',
+          data: { hName: 'mark', hProperties: { className: ['hl', `hl-${color}`] } },
+          children: [{ type: 'text', value: m[2] }],
+        });
+        last = m.index + m[0].length;
+      }
+      if (!out.length) return;
+      if (last < value.length) out.push({ type: 'text', value: value.slice(last) });
+      parent.children.splice(index, 1, ...out);
+      return [SKIP, index + out.length];
+    });
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Tags:  #java  #interview/arrays   (not inside code, links or headings marks)
+// ---------------------------------------------------------------------------
+const TAG = /(^|[\s(,;])#([\p{L}][\p{L}\p{N}_\-/]*)/gu;
+
+export function remarkTags() {
+  return (tree) => {
+    visit(tree, 'text', (node, index, parent) => {
+      if (!parent || index == null || !node.value.includes('#')) return;
+      if (parent.type === 'link' || parent.type === 'linkReference') return;
+      const value = node.value;
+      const out = [];
+      let last = 0;
+      for (const m of value.matchAll(TAG)) {
+        const start = m.index + m[1].length;
+        if (start > last) out.push({ type: 'text', value: value.slice(last, start) });
+        out.push({
+          type: 'link',
+          url: 'tag:' + m[2].toLowerCase(),
+          data: { hProperties: { className: ['tag'] } },
+          children: [{ type: 'text', value: '#' + m[2] }],
+        });
+        last = start + m[2].length + 1;
+      }
+      if (!out.length) return;
+      if (last < value.length) out.push({ type: 'text', value: value.slice(last) });
+      parent.children.splice(index, 1, ...out);
+      return [SKIP, index + out.length];
+    });
+  };
+}
+
+/** All tags in a note (skips code blocks and inline code). */
+export function tagsOf(text) {
+  const clean = (text || '').replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '').replace(/\]\([^)]*\)/g, ']');
+  const out = new Set();
+  for (const line of clean.split('\n')) {
+    if (/^\s{0,3}#{1,6}\s/.test(line)) {
+      // a heading line: still allow tags after the heading text
+      for (const m of line.replace(/^\s{0,3}#{1,6}\s/, ' ').matchAll(TAG)) out.add(m[2].toLowerCase());
+      continue;
+    }
+    for (const m of line.matchAll(TAG)) out.add(m[2].toLowerCase());
+  }
+  return [...out];
+}

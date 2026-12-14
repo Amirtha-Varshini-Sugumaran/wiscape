@@ -46,7 +46,7 @@ function Contents({ text, onJump, openSignal }) {
   );
 }
 
-export default function PageView({ page, notebook, crumbs, children, onOpen, onWikiLink, mode, setMode, allPages, notebooks, nav, sync }) {
+export default function PageView({ page, notebook, crumbs, children, onOpen, onWikiLink, mode, setMode, allPages, notebooks, nav, sync, onTag, fav, onToggleFav, onToggleFocus, focus, outlineOpen, onToggleOutline }) {
   const [contentsSignal, setContentsSignal] = useState(0);
   const [insertSignal, setInsertSignal] = useState(0);
   const [draft, setDraft] = useState(page.content);
@@ -143,6 +143,8 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
     return { words, chars: draft.length, backlinks };
   }, [draft, allPages, page.id, page.title]);
 
+  const titles = useMemo(() => allPages.filter((p) => !p.deleted).map((p) => p.title), [allPages]);
+  const outline = useMemo(() => (outlineOpen ? outlineOf(draft) : []), [outlineOpen, draft]);
   const reading = mode === 'read';
   const toggleEdit = () => setMode(reading ? 'edit' : 'read');
 
@@ -164,7 +166,7 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
           <button className="icon-btn hd" title="Forward" disabled={!nav?.canFwd} onClick={nav?.fwd}><Icon name="forward" /></button>
         </div>
         <div className="crumbs">
-          <span className="crumb"><span className="crumb-ico">{notebook?.icon} </span>{notebook?.title}</span>
+          <button className="crumb link" title="Open notebook index" onClick={() => notebook && onOpen('nb:' + notebook.id)}><span className="crumb-ico">{notebook?.icon} </span>{notebook?.title}</button>
           {crumbs.map((c) => (
             <span key={c.id}>
               <span className="crumb-sep">/</span>
@@ -174,6 +176,9 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
           <span><span className="crumb-sep">/</span><span className="crumb here">{page.title}</span></span>
         </div>
         <div className="page-tools">
+          <button className={`icon-btn hd star-btn ${fav ? 'on' : ''}`} title={fav ? 'Remove from favourites' : 'Add to favourites'} onClick={onToggleFav}><Icon name="star" /></button>
+          <button className={`icon-btn hd ${outlineOpen ? 'on' : ''}`} title="Outline (headings of this note)" onClick={onToggleOutline}><Icon name="outline" /></button>
+          <button className={`icon-btn hd ${focus ? 'on' : ''}`} title={focus ? 'Leave focus mode (Esc)' : 'Focus mode (Ctrl+Shift+F)'} onClick={onToggleFocus}><Icon name="focus" /></button>
           <Contents text={draft} onJump={jump} openSignal={contentsSignal} />
           <span className={`insert-slot ${reading ? 'when-reading' : ''}`}><InsertMenu onPick={insert} openSignal={insertSignal} /></span>
           <div className="seg">
@@ -194,6 +199,9 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
               { icon: '👁', label: 'Reading view', onClick: () => setMode('read') },
               { icon: '✏️', label: 'Editing view', onClick: () => setMode('edit') },
               { icon: '◫', label: 'Split view', onClick: () => setMode('split') },
+              { icon: fav ? '☆' : '⭐', label: fav ? 'Remove from favourites' : 'Add to favourites', onClick: onToggleFav },
+              { icon: '☰', label: outlineOpen ? 'Hide outline' : 'Show outline', onClick: onToggleOutline },
+              { icon: '⛶', label: focus ? 'Leave focus mode' : 'Focus mode', onClick: onToggleFocus },
               { icon: '😀', label: 'Change page icon', onClick: changeIcon },
               { icon: '📄', label: 'Add subpage', onClick: async () => onOpen((await createPage(page.notebook_id, page.id)).id) },
             ]} />
@@ -216,22 +224,33 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
       <div className={`page-body mode-${mode}`}>
         {mode !== 'read' && (
           <div className="pane pane-edit">
-            <Editor ref={editorRef} value={draft} onChange={onChange} />
+            <Editor ref={editorRef} value={draft} onChange={onChange} titles={titles} />
           </div>
         )}
         {mode !== 'edit' && (
           <div className="pane pane-read">
-            {draft.trim()
-              ? <Preview source={draft} onToggleTask={(off) => onChange(toggleTaskAt(draft, off))} onWikiLink={onWikiLink} />
-              : children.length ? null : <div className="empty-note">This page is empty. Switch to <b>Write</b> or use <b>Insert</b> to add a table, box, chart or diagram.</div>}
             {children.length > 0 && (
-              <PageIndex page={page} pages={allPages} onOpen={onOpen}
-                onAdd={async () => onOpen((await createPage(page.notebook_id, page.id)).id)} />
+              <TreeIndex rootId={page.id} pages={allPages} onOpen={onOpen} title="Index"
+                onAdd={async () => onOpen((await createPage(page.notebook_id, page.id)).id)} addLabel="＋ New subpage" />
             )}
+            {draft.trim()
+              ? <Preview source={draft} onToggleTask={(off) => onChange(toggleTaskAt(draft, off))} onWikiLink={onWikiLink} onTag={onTag} />
+              : children.length ? null : <div className="empty-note">This page is empty. Type <b>/</b> in the editor for tables, boxes, charts and diagrams.</div>}
+            <PageNav page={page} pages={allPages} notebook={notebook} onOpen={onOpen} />
             <Connections page={page} pages={allPages} notebooks={notebooks} onOpen={onOpen} />
           </div>
         )}
       </div>
+      {outlineOpen && (
+        <aside className="outline-pane" aria-label="Outline">
+          <div className="outline-head"><span>Outline</span><button className="icon-btn" title="Close outline" onClick={onToggleOutline}><Icon name="x" size={15} /></button></div>
+          {!outline.length && <div className="muted small">No headings yet. Start a line with <code>#</code> to add one.</div>}
+          {outline.map((h, i) => {
+            const min = Math.min(...outline.map((x) => x.level));
+            return <button key={i} className="outline-item" style={{ paddingLeft: 8 + (h.level - min) * 14 }} onClick={() => jump(h.text)}>{h.text}</button>;
+          })}
+        </aside>
+      )}
       <div className="status-bar">
         <button onClick={() => document.querySelector('.connections')?.scrollIntoView({ behavior: 'smooth' })}>
           {stats.backlinks} backlink{stats.backlinks === 1 ? '' : 's'}
@@ -247,23 +266,26 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
   );
 }
 
-/** Index of every subpage (and their subpages), built automatically from the file tree. */
-function PageIndex({ page, pages, onOpen, onAdd }) {
+/** Index of every page under a page (rootId) or a whole notebook (notebookId), built from the file tree. */
+export function TreeIndex({ rootId = null, notebookId = null, pages, onOpen, onAdd, title = 'Index', addLabel }) {
   const kidsOf = useMemo(() => {
     const m = new Map();
     for (const p of pages) {
-      if (p.deleted || !p.parent_id) continue;
-      if (!m.has(p.parent_id)) m.set(p.parent_id, []);
-      m.get(p.parent_id).push(p);
+      if (p.deleted) continue;
+      const k = p.parent_id || (p.notebook_id === notebookId ? 'nb' : null);
+      if (!k) continue;
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(p);
     }
     const cmp = (a, b) => (a.position || 0) - (b.position || 0) || a.title.localeCompare(b.title, undefined, { numeric: true });
     for (const a of m.values()) a.sort(cmp);
     return m;
-  }, [pages]);
+  }, [pages, notebookId]);
+  const root = rootId || 'nb';
   const count = useMemo(() => {
     let n = 0; const walk = (id, d) => { if (d > 30) return; for (const c of kidsOf.get(id) || []) { n++; walk(c.id, d + 1); } };
-    walk(page.id, 0); return n;
-  }, [kidsOf, page.id]);
+    walk(root, 0); return n;
+  }, [kidsOf, root]);
   const list = (id, depth) => {
     const kids = kidsOf.get(id) || [];
     if (!kids.length || depth > 30) return null;
@@ -281,13 +303,60 @@ function PageIndex({ page, pages, onOpen, onAdd }) {
     );
   };
   return (
-    <nav className="page-index" aria-label="Index">
+    <nav className="page-index" aria-label={title}>
       <div className="idx-head">
-        <span className="subpages-title">Index</span>
+        <span className="subpages-title">{title}</span>
         <span className="idx-count">{count} {count === 1 ? 'page' : 'pages'}</span>
-        <button className="btn small idx-add" onClick={onAdd}>＋ New subpage</button>
+        {onAdd && <button className="btn small idx-add" onClick={onAdd}>{addLabel || '＋ New page'}</button>}
       </div>
-      {list(page.id, 0)}
+      {count ? list(root, 0) : <div className="muted small">No pages yet.</div>}
+    </nav>
+  );
+}
+
+/** Under every note: the page above it, and the previous / next page in the notebook. */
+function PageNav({ page, pages, notebook, onOpen }) {
+  const { parent, prev, next } = useMemo(() => {
+    const live = pages.filter((p) => !p.deleted && p.notebook_id === page.notebook_id);
+    const kids = new Map();
+    for (const p of live) {
+      const k = p.parent_id || 'root';
+      if (!kids.has(k)) kids.set(k, []);
+      kids.get(k).push(p);
+    }
+    for (const a of kids.values()) a.sort((a, b) => (a.position || 0) - (b.position || 0));
+    const order = [];
+    const walk = (k, d) => { if (d > 30) return; for (const c of kids.get(k) || []) { order.push(c); walk(c.id, d + 1); } };
+    walk('root', 0);
+    const i = order.findIndex((p) => p.id === page.id);
+    return {
+      parent: page.parent_id ? live.find((p) => p.id === page.parent_id) : null,
+      prev: i > 0 ? order[i - 1] : null,
+      next: i >= 0 && i < order.length - 1 ? order[i + 1] : null,
+    };
+  }, [pages, page.id, page.notebook_id, page.parent_id]);
+  if (!parent && !prev && !next) return null;
+  return (
+    <nav className="page-nav" aria-label="Nearby pages">
+      {prev ? (
+        <button className="pn-card prev" onClick={() => onOpen(prev.id)}>
+          <span className="pn-label">← Previous</span><span className="pn-title">{prev.icon || '📄'} {prev.title}</span>
+        </button>
+      ) : <span />}
+      {parent ? (
+        <button className="pn-card up" onClick={() => onOpen(parent.id)}>
+          <span className="pn-label">↑ Up</span><span className="pn-title">{parent.icon || '📁'} {parent.title}</span>
+        </button>
+      ) : notebook ? (
+        <button className="pn-card up" onClick={() => onOpen('nb:' + notebook.id)}>
+          <span className="pn-label">↑ Notebook</span><span className="pn-title">{notebook.icon || '📓'} {notebook.title}</span>
+        </button>
+      ) : <span />}
+      {next ? (
+        <button className="pn-card next" onClick={() => onOpen(next.id)}>
+          <span className="pn-label">Next →</span><span className="pn-title">{next.icon || '📄'} {next.title}</span>
+        </button>
+      ) : <span />}
     </nav>
   );
 }

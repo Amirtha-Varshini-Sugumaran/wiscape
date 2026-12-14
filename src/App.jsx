@@ -14,7 +14,8 @@ import Settings from './components/Settings.jsx';
 import GraphView from './components/Graph.jsx';
 import Icon from './components/Icons.jsx';
 import { setPendingJump, jumpTo } from './lib/jump.js';
-import { MAIN, findRegistry, parseRegistry, vaultOf, isSystemNotebook, setCurrentVault, createVault, renameVault, deleteVault } from './lib/vaults.js';
+import { MAIN, findRegistry, parseRegistry, vaultOf, isSystemNotebook, setCurrentVault, createVault, renameVault, deleteVault, toggleFavourite } from './lib/vaults.js';
+import { TreeIndex } from './components/PageView.jsx';
 import { VaultManager } from './components/Vaults.jsx';
 
 const ICON = import.meta.env.BASE_URL + 'icon.svg';
@@ -205,6 +206,10 @@ function Workspace({ userKey, email }) {
   const vaultKey = `wiscape:vault:${userKey}`;
   const [vault, setVault] = useState(() => localStorage.getItem(vaultKey) || MAIN);
   const [showVaults, setShowVaults] = useState(false); // false | true | { deleteId }
+  const [focus, setFocus] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(() => localStorage.getItem('wiscape:outline') === '1');
+  const toggleOutline = () => setOutlineOpen((v) => { localStorage.setItem('wiscape:outline', v ? '0' : '1'); return !v; });
+  const [tagQuery, setTagQuery] = useState(null); // { q, n } asks the file list to search
   const [importAfter, setImportAfter] = useState(false);
   const notebooksAll = useLiveQuery(() => db().notebooks.toArray(), [userKey]);
   const pagesAll = useLiveQuery(() => db().pages.toArray(), [userKey]);
@@ -303,7 +308,9 @@ function Workspace({ userKey, email }) {
   keyRef.current = { newNote: () => newNote(), mode, setMode };
   useEffect(() => {
     const onKey = (e) => {
+      if (e.key === 'Escape' && document.querySelector('.app.focus') && !document.querySelector('.modal-back, .qs-back, .vm-back, .settings-back')) { setFocus(false); return; }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); setFocus((f) => !f); return; }
       const k = e.key.toLowerCase();
       if (k === 'o') { e.preventDefault(); setShowSwitcher(true); }
       else if (k === 'n' && !e.shiftKey) { e.preventDefault(); keyRef.current.newNote(); }
@@ -317,6 +324,10 @@ function Workspace({ userKey, email }) {
   if (!notebooks || !pages || !reg) return <div className="splash"><img src={ICON} alt="" /></div>;
 
   const footer = <SyncBadge sync={sync} />;
+  const favIds = new Set(reg.fav || []);
+  const favourites = pages.filter((p) => favIds.has(p.id) && !p.deleted);
+  const showTag = (t) => { setTagQuery((q) => ({ q: '#' + t, n: (q?.n || 0) + 1 })); if (sideHidden) toggleSide(); setNavOpen(true); };
+  const openNb = currentId?.startsWith?.('nb:') ? notebooks.find((n) => n.id === currentId.slice(3) && !n.deleted) : null;
   const newNote = async (title) => {
     const live = notebooks.filter((n) => !n.deleted).sort((a, b) => a.position - b.position);
     const nbId = (prefs.newNoteIn === 'current' && page?.notebook_id) || live[0]?.id || (await createNotebook('My notes')).id;
@@ -330,12 +341,16 @@ function Workspace({ userKey, email }) {
     setView((v) => v);
     setTimeout(() => document.querySelector('.search input')?.focus(), 60);
   };
-  const tabTitle = (id) => { const p = id && pages.find((x) => x.id === id && !x.deleted); return p ? p.title : 'New tab'; };
+  const tabTitle = (id) => {
+    if (id?.startsWith?.('nb:')) { const n = notebooks.find((x) => x.id === id.slice(3)); return n ? n.title : 'Notebook'; }
+    const p = id && pages.find((x) => x.id === id && !x.deleted); return p ? p.title : 'New tab';
+  };
   const nav = (v) => { setView(v); setNavOpen(false); };
   const titles = { graph: '🕸 Graph view', settings: '⚙️ Settings' };
 
   return (
-    <div className={`app ${navOpen ? 'nav-open' : ''} ${sideHidden ? 'side-hidden' : ''}`}>
+    <div className={`app ${navOpen ? 'nav-open' : ''} ${sideHidden ? 'side-hidden' : ''} ${focus ? 'focus' : ''}`}>
+      {focus && <button className="focus-exit" onClick={() => setFocus(false)} title="Leave focus mode (Esc)"><Icon name="focus" size={15} /> Exit focus</button>}
       <div className="scrim" onClick={() => setNavOpen(false)} />
       <nav className="ribbon" aria-label="Tools">
         <button className="rb" title={sideHidden ? 'Show file list' : 'Hide file list'} onClick={toggleSide}><Icon name="sidebar" /></button>
@@ -348,7 +363,7 @@ function Workspace({ userKey, email }) {
       </nav>
       <Sidebar notebooks={notebooks} pages={pages} currentId={currentId} onOpen={open} footer={footer}
         view={view} onNav={(v, t) => { if (t) setSettingsTab(t); nav(v); }} onImport={() => { setShowImport(true); setNavOpen(false); }}
-        onNewNote={() => newNote()} vaultName={vaultName}
+        onNewNote={() => newNote()} vaultName={vaultName} favourites={favourites} tagQuery={tagQuery}
         vaults={reg.vaults} activeVault={activeVault} onSwitchVault={switchVault} onManageVaults={() => setShowVaults(true)} />
       <main className="main">
         <div className="tabbar" role="tablist">
@@ -377,7 +392,24 @@ function Workspace({ userKey, email }) {
         ) : page ? (
           <PageView key={page.id} page={page} notebook={notebook} crumbs={crumbs} children={kids}
             onOpen={open} onWikiLink={onWikiLink} mode={mode} setMode={setMode} allPages={pages} notebooks={notebooks}
-            sync={sync} nav={{ canBack: tabs.canBack, canFwd: tabs.canFwd, back: () => goHistory(-1), fwd: () => goHistory(1) }} />
+            sync={sync} nav={{ canBack: tabs.canBack, canFwd: tabs.canFwd, back: () => goHistory(-1), fwd: () => goHistory(1) }}
+            onTag={showTag} fav={favIds.has(page.id)} onToggleFav={() => toggleFavourite(page.id)}
+            focus={focus} onToggleFocus={() => setFocus((f) => !f)} outlineOpen={outlineOpen} onToggleOutline={toggleOutline} />
+        ) : openNb ? (
+          <div className="page nb-view">
+            <div className="page-bar">
+              <div className="hist">
+                <button className="icon-btn hd" title="Back" disabled={!tabs.canBack} onClick={() => goHistory(-1)}><Icon name="back" /></button>
+                <button className="icon-btn hd" title="Forward" disabled={!tabs.canFwd} onClick={() => goHistory(1)}><Icon name="forward" /></button>
+              </div>
+              <div className="crumbs"><span className="crumb here">{openNb.icon} {openNb.title}</span></div>
+            </div>
+            <div className="nb-view-body">
+              <div className="nb-view-head"><span className="nb-view-icon">{openNb.icon || '📓'}</span><h1>{openNb.title}</h1></div>
+              <TreeIndex notebookId={openNb.id} pages={pages} onOpen={open} title="Index"
+                onAdd={async () => open((await createPage(openNb.id, null)).id)} addLabel="＋ New page" />
+            </div>
+          </div>
         ) : (
           <div className="nothing">
             <div className="empty-title">No file is open</div>

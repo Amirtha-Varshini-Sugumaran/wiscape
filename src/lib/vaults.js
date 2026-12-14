@@ -33,7 +33,7 @@ export function parseRegistry(page, mainName = 'Wiscape') {
   const vaults = Array.isArray(data.vaults) ? data.vaults.filter((v) => v && v.id && v.name) : [];
   const removedMain = !!data.removedMain;
   if (!removedMain && !vaults.some((v) => v.id === MAIN)) vaults.unshift({ id: MAIN, name: mainName, created_at: '' });
-  return { vaults, nb: data.nb && typeof data.nb === 'object' ? data.nb : {}, removedMain };
+  return { vaults, nb: data.nb && typeof data.nb === 'object' ? data.nb : {}, removedMain, fav: Array.isArray(data.fav) ? data.fav : [] };
 }
 
 // A notebook whose vault was deleted belongs to no vault, so it is never shown.
@@ -57,7 +57,7 @@ function edit(mutator, mainName) {
     }
     const reg = parseRegistry(page, mainName);
     const result = mutator(reg);
-    await db().pages.put({ ...page, content: JSON.stringify({ vaults: reg.vaults, nb: reg.nb, removedMain: reg.removedMain || undefined }), updated_at: t, dirty: 1 });
+    await db().pages.put({ ...page, content: JSON.stringify({ vaults: reg.vaults, nb: reg.nb, removedMain: reg.removedMain || undefined, fav: reg.fav && reg.fav.length ? reg.fav : undefined }), updated_at: t, dirty: 1 });
     scheduleSync(800);
     return result;
   }).catch((e) => { console.error('Vault update failed', e); });
@@ -113,4 +113,13 @@ export function assignToCurrentVault(notebookIds) {
 
 export function moveNotebookToVault(notebookId, vaultId) {
   return edit((reg) => { if (vaultId === MAIN) delete reg.nb[notebookId]; else reg.nb[notebookId] = vaultId; }, mainNameNow);
+}
+
+/** Star / unstar a note. Favourites sync to every device with the vault list. */
+export function toggleFavourite(pageId) {
+  return edit((reg) => {
+    const set = new Set(reg.fav || []);
+    if (set.has(pageId)) set.delete(pageId); else set.add(pageId);
+    reg.fav = [...set];
+  }, mainNameNow);
 }

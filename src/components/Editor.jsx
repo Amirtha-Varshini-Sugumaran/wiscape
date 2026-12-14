@@ -2,7 +2,8 @@ import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
-import { EditorView } from '@codemirror/view';
+import { EditorView, showTooltip } from '@codemirror/view';
+import { StateField } from '@codemirror/state';
 import { autocompletion } from '@codemirror/autocomplete';
 import { SNIPPETS } from '../lib/snippets.js';
 import { saveAttachment } from '../lib/attachments.js';
@@ -23,6 +24,7 @@ const SLASH_ITEMS = SNIPPETS.flatMap((g) => g.items.filter((i) => i.text).map((i
   label: '/' + i.label.toLowerCase().replace(/ box$/, '').replace(/\s+/g, '-'),
   displayLabel: `${i.icon}  ${i.label}`,
   detail: g.group,
+  type: 'slash',
   apply: (view, completion, from, to) => {
     const text = i.text.replace(/^\n/, '');
     view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } });
@@ -37,8 +39,80 @@ function slashSource(context) {
   return { from: m.from, options: SLASH_ITEMS, validFor: /^\/[\w-]*$/ };
 }
 
-const Editor = forwardRef(function Editor({ value, onChange }, ref) {
+// Type [[ and pick a note: suggestions from every note in this vault.
+function linkSource(titlesRef) {
+  return (context) => {
+    const m = context.matchBefore(/\[\[[^\]\n|#]*$/);
+    if (!m) return null;
+    const typed = m.text.slice(2).toLowerCase();
+    const titles = titlesRef.current || [];
+    const hits = titles
+      .filter((t) => !typed || t.toLowerCase().includes(typed))
+      .sort((a, b) => (a.toLowerCase().startsWith(typed) ? 0 : 1) - (b.toLowerCase().startsWith(typed) ? 0 : 1) || a.localeCompare(b))
+      .slice(0, 60);
+    const options = hits.map((t) => ({
+      label: t,
+      displayLabel: `📄  ${t}`,
+      detail: 'note',
+      type: 'link',
+      apply: (view, _c, from, to) => {
+        const after = view.state.sliceDoc(to, to + 2);
+        const close = after === ']]' ? '' : ']]';
+        const insert = t + close;
+        view.dispatch({ changes: { from: m.from + 2, to, insert }, selection: { anchor: m.from + 2 + t.length + 2 } });
+      },
+    }));
+    if (typed && !titles.some((t) => t.toLowerCase() === typed)) {
+      const t = m.text.slice(2);
+      options.push({ label: t, displayLabel: `＋  New note “${t}”`, detail: 'create', type: 'link',
+        apply: (view, _c, from, to) => view.dispatch({ changes: { from: m.from + 2, to, insert: t + ']]' }, selection: { anchor: m.from + 4 + t.length } }) });
+    }
+    return { from: m.from + 2, options, filter: false };
+  };
+}
+
+// Select text and a small bar appears: highlight it in a colour, or make it bold / italic.
+const HL_COLORS = [['yellow', '#ffe066'], ['green', '#8ce99a'], ['blue', '#74c0fc'], ['pink', '#faa2c1'], ['purple', '#d0bfff'], ['orange', '#ffc078']];
+function wrapSelection(view, before, after) {
+  const { from, to } = view.state.selection.main;
+  const text = view.state.sliceDoc(from, to);
+  view.dispatch({ changes: { from, to, insert: before + text + after }, selection: { anchor: from + before.length, head: from + before.length + text.length } });
+  view.focus();
+}
+function selectionBar(view) {
+  const dom = document.createElement('div');
+  dom.className = 'sel-bar';
+  dom.onmousedown = (e) => e.preventDefault();
+  const add = (html, title, fn, cls = '') => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.title = title; b.className = 'sel-btn ' + cls; b.innerHTML = html;
+    b.onclick = () => fn();
+    dom.appendChild(b);
+  };
+  for (const [name, color] of HL_COLORS) {
+    add(`<span class="sel-dot" style="background:${color}"></span>`, `Highlight ${name}`,
+      () => wrapSelection(view, name === 'yellow' ? '==' : `=={${name}}`, '=='));
+  }
+  add('<b>B</b>', 'Bold', () => wrapSelection(view, '**', '**'), 'txt');
+  add('<i>I</i>', 'Italic', () => wrapSelection(view, '*', '*'), 'txt');
+  add('<s>S</s>', 'Strikethrough', () => wrapSelection(view, '~~', '~~'), 'txt');
+  add('[[ ]]', 'Make a link to a note', () => wrapSelection(view, '[[', ']]'), 'txt small');
+  return { dom };
+}
+const selectionTooltip = StateField.define({
+  create: () => null,
+  update(_, tr) {
+    const sel = tr.state.selection.main;
+    if (sel.empty || tr.state.sliceDoc(sel.from, sel.to).includes('\n\n')) return null;
+    return { pos: sel.from, end: sel.to, above: true, strictSide: false, arrow: false, create: selectionBar };
+  },
+  provide: (f) => showTooltip.from(f),
+});
+
+const Editor = forwardRef(function Editor({ value, onChange, titles }, ref) {
   const viewRef = useRef(null);
+  const titlesRef = useRef(titles);
+  titlesRef.current = titles;
   const dark = useIsDark();
 
   const insert = (text) => {
@@ -55,7 +129,8 @@ const Editor = forwardRef(function Editor({ value, onChange }, ref) {
     markdown({ base: markdownLanguage, codeLanguages: languages }),
     EditorView.lineWrapping,
     baseTheme,
-    autocompletion({ override: [slashSource], icons: false, maxRenderedOptions: 40 }),
+    autocompletion({ override: [slashSource, linkSource(titlesRef)], icons: false, maxRenderedOptions: 60, activateOnTyping: true }),
+    selectionTooltip,
     EditorView.domEventHandlers({
       paste(event) {
         const files = [...(event.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
@@ -84,7 +159,7 @@ const Editor = forwardRef(function Editor({ value, onChange }, ref) {
       onCreateEditor={(view) => { viewRef.current = view; }}
       height="100%"
       className="cm-host"
-      placeholder="Start writing… use the Insert button for tables, boxes, charts and diagrams"
+      placeholder="Start writing…  Type / for tables, boxes, charts and diagrams · [[ to link a note · #tag to tag it"
     />
   );
 });
