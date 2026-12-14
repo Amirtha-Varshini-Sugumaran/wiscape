@@ -951,3 +951,18 @@ a.tag:hover { filter: brightness(1.1); text-decoration: none; }
 .status-bar .sb-sync { gap: 6px; align-items: center; }
 .status-bar .sb-sync:disabled { cursor: default; text-decoration: none; }
 .sb-error { color: #e06c6c; }
+
+/* ===== No overlaps: status bar gets its own row, outline is a pop-over on phones ===== */
+.status-bar, [data-look="studio"] .status-bar {
+  position: static; flex-shrink: 0; align-self: stretch; justify-content: flex-end; z-index: auto;
+  border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: 4px 14px; gap: 16px; }
+.outline-pane { bottom: 31px; }
+@media (max-width: 800px) {
+  .status-bar, [data-look="studio"] .status-bar { padding: 4px 10px calc(4px + env(safe-area-inset-bottom)); gap: 12px; font-size: 12px; }
+}
+@media (max-width: 900px) {
+  .outline-pane { position: absolute; top: 48px; right: 8px; left: auto; bottom: auto; width: min(300px, calc(100vw - 16px));
+    max-height: 55vh; border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); z-index: 60; padding-bottom: 10px; }
+}
+@media (min-width: 901px) { .page:has(.outline-pane) .page-head { margin-right: 240px; } }
+.vm-x { top: 10px; right: 18px; }

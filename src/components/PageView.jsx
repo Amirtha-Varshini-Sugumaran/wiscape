@@ -248,7 +248,7 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
           {!outline.length && <div className="muted small">No headings yet. Start a line with <code>#</code> to add one.</div>}
           {outline.map((h, i) => {
             const min = Math.min(...outline.map((x) => x.level));
-            return <button key={i} className="outline-item" style={{ paddingLeft: 8 + (h.level - min) * 14 }} onClick={() => jump(h.text)}>{h.text}</button>;
+            return <button key={i} className="outline-item" style={{ paddingLeft: 8 + (h.level - min) * 14 }} onClick={() => { jump(h.text); if (window.matchMedia('(max-width: 900px)').matches) onToggleOutline(); }}>{h.text}</button>;
           })}
         </aside>
       )}

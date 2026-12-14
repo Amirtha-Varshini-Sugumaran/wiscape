@@ -1,22 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#ffffff"/>
-  <rect x="6" y="6" width="500" height="500" rx="106" fill="none" stroke="#e6e6e6" stroke-width="4"/>
-  <!-- a cut gem: crown on top, pavilion below -->
-  <g stroke="#0b0b0b" stroke-width="10" stroke-linejoin="round" stroke-linecap="round">
-    <path d="M168 128 H344 L420 212 L256 412 L92 212 Z" fill="#ffffff"/>
-    <path d="M168 128 L208 212 L256 128 L304 212 L344 128" fill="none"/>
-    <path d="M92 212 H420" fill="none"/>
-    <path d="M208 212 L256 412 L304 212" fill="none"/>
-  </g>
-  <path d="M168 128 L208 212 L92 212 Z" fill="#0b0b0b"/>
-  <path d="M256 128 L304 212 L208 212 Z" fill="#3a3a3a"/>
-  <path d="M344 128 L420 212 L304 212 Z" fill="#8a8a8a"/>
-  <path d="M92 212 L208 212 L256 412 Z" fill="#1c1c1c"/>
-  <path d="M304 212 L420 212 L256 412 Z" fill="#bdbdbd"/>
-  <g stroke="#0b0b0b" stroke-width="10" stroke-linejoin="round" fill="none">
+  <!-- Wiscape gem: transparent background, monochrome facets that read on light and dark themes -->
+  <defs>
+    <linearGradient id="crownL" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9c9c9"/></linearGradient>
+    <linearGradient id="crownM" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8e8e8e"/><stop offset="1" stop-color="#4a4a4a"/></linearGradient>
+    <linearGradient id="crownR" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9e9e9"/><stop offset="1" stop-color="#9c9c9c"/></linearGradient>
+    <linearGradient id="table" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fafafa"/><stop offset="1" stop-color="#d8d8d8"/></linearGradient>
+    <linearGradient id="pavL" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3c3c3c"/><stop offset="1" stop-color="#141414"/></linearGradient>
+    <linearGradient id="pavM" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d4d4d4"/><stop offset="1" stop-color="#7a7a7a"/></linearGradient>
+    <linearGradient id="pavR" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9a9a9a"/><stop offset="1" stop-color="#2e2e2e"/></linearGradient>
+  </defs>
+  <!-- crown -->
+  <path d="M92 212 L168 128 L208 212 Z" fill="url(#crownL)"/>
+  <path d="M168 128 L256 128 L208 212 Z" fill="url(#table)"/>
+  <path d="M256 128 L304 212 L208 212 Z" fill="url(#crownM)"/>
+  <path d="M256 128 L344 128 L304 212 Z" fill="url(#table)"/>
+  <path d="M344 128 L420 212 L304 212 Z" fill="url(#crownR)"/>
+  <!-- pavilion -->
+  <path d="M92 212 L208 212 L256 412 Z" fill="url(#pavL)"/>
+  <path d="M208 212 L304 212 L256 412 Z" fill="url(#pavM)"/>
+  <path d="M304 212 L420 212 L256 412 Z" fill="url(#pavR)"/>
+  <!-- fine facet lines -->
+  <g fill="none" stroke="#6e6e6e" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
     <path d="M168 128 H344 L420 212 L256 412 L92 212 Z"/>
     <path d="M168 128 L208 212 L256 128 L304 212 L344 128 M92 212 H420 M208 212 L256 412 L304 212"/>
   </g>
-  <path d="M380 92 l7 18 18 7 -18 7 -7 18 -7 -18 -18 -7 18 -7 z" fill="#0b0b0b"/>
-  <path d="M120 360 l5 12 12 5 -12 5 -5 12 -5 -12 -12 -5 12 -5 z" fill="#0b0b0b"/>
+  <!-- glints -->
+  <path d="M388 84 l6 16 16 6 -16 6 -6 16 -6 -16 -16 -6 16 -6 z" fill="#9a9a9a"/>
+  <path d="M118 354 l4 10 10 4 -10 4 -4 10 -4 -10 -10 -4 10 -4 z" fill="#9a9a9a"/>
 </svg>
