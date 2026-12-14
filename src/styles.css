@@ -966,3 +966,6 @@ a.tag:hover { filter: brightness(1.1); text-decoration: none; }
 }
 @media (min-width: 901px) { .page:has(.outline-pane) .page-head { margin-right: 240px; } }
 .vm-x { top: 10px; right: 18px; }
+.other-notes { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; flex-shrink: 0;
+  padding: 8px 14px; background: var(--bg-2); border-bottom: 1px solid var(--border); font-size: 13.5px; color: var(--text-2); }
+.other-notes .on-actions { display: inline-flex; gap: 8px; }

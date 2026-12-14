@@ -56,7 +56,7 @@ function Select({ value, onChange, options }) {
   );
 }
 
-export default function Settings({ theme, setTheme, look, setLook, prefs, setPref, mode, setMode, sync, email, vaultName, onRenameVault, onManageVaults, onDeleteVault,
+export default function Settings({ onFindOther, theme, setTheme, look, setLook, prefs, setPref, mode, setMode, sync, email, vaultName, onRenameVault, onManageVaults, onDeleteVault,
   onSignOut, onImport, onClose, notebooks, pages, initial = 'general' }) {
   const [tab, setTab] = useState(initial);
   const [busy, setBusy] = useState('');
@@ -216,9 +216,14 @@ export default function Settings({ theme, setTheme, look, setLook, prefs, setPre
             <>
               <h2>Account</h2>
               {isCloud ? (
-                <Row name="Signed in as" desc={email}>
-                  <button className="btn" onClick={onSignOut}>Sign out</button>
-                </Row>
+                <>
+                  <Row name="Signed in as" desc={email}>
+                    <button className="btn" onClick={onSignOut}>Sign out</button>
+                  </Row>
+                  <Row name="Notes not in your account" desc="Find notes on this device that were written while signed out or in another account, and copy them in.">
+                    <button className="btn" onClick={async () => { const n = await onFindOther?.(); alert(n ? `Found ${n} note${n === 1 ? '' : 's'}. Use “Copy to my account” at the top of the screen.` : 'Everything on this device is already in your account.'); }}>Check this device</button>
+                  </Row>
+                </>
               ) : (
                 <Row name="Local mode" desc="Cloud sync isn't set up on this copy, so notes stay in this browser." />
               )}

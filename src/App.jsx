@@ -17,6 +17,7 @@ import { setPendingJump, jumpTo } from './lib/jump.js';
 import { MAIN, findRegistry, parseRegistry, vaultOf, isSystemNotebook, setCurrentVault, createVault, renameVault, deleteVault, toggleFavourite } from './lib/vaults.js';
 import { TreeIndex } from './components/PageView.jsx';
 import { VaultManager } from './components/Vaults.jsx';
+import { findOtherNotes, copyOtherNotes, dismissOtherNotes } from './lib/localImport.js';
 
 const ICON = import.meta.env.BASE_URL + 'icon.svg';
 
@@ -265,6 +266,26 @@ function Workspace({ userKey, email }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userKey]);
 
+  // Notes on this browser that live outside the signed-in account.
+  const [otherNotes, setOtherNotes] = useState([]);
+  const [copying, setCopying] = useState(false);
+  useEffect(() => {
+    if (!isCloud) return;
+    let alive = true;
+    const t = setTimeout(() => findOtherNotes(userKey).then((f) => alive && setOtherNotes(f)).catch(() => {}), 2500);
+    return () => { alive = false; clearTimeout(t); };
+  }, [userKey]);
+  const otherCount = otherNotes.reduce((a, f) => a + f.pages, 0);
+  const copyOther = async () => {
+    setCopying(true);
+    try {
+      const n = await copyOtherNotes(userKey, otherNotes.map((f) => f.name));
+      setOtherNotes([]);
+      setTimeout(() => alert(`Copied ${n} note${n === 1 ? '' : 's'} into your account. They will appear on your other devices after the next sync.`), 50);
+    } finally { setCopying(false); }
+  };
+  const skipOther = async () => { await dismissOtherNotes(otherNotes.map((f) => f.name)); setOtherNotes([]); };
+
   const setMode = (m) => { setModeState(m); localStorage.setItem('wiscape:mode', m); };
   const open = (id, opts) => {
     setView('page');
@@ -366,6 +387,15 @@ function Workspace({ userKey, email }) {
         onNewNote={() => newNote()} vaultName={vaultName} favourites={favourites} tagQuery={tagQuery}
         vaults={reg.vaults} activeVault={activeVault} onSwitchVault={switchVault} onManageVaults={() => setShowVaults(true)} />
       <main className="main">
+        {otherCount > 0 && (
+          <div className="other-notes" role="status">
+            <span>{otherCount} note{otherCount === 1 ? '' : 's'} on this device {otherCount === 1 ? "isn't" : "aren't"} in your account yet, so your other devices can't see {otherCount === 1 ? 'it' : 'them'}.</span>
+            <span className="on-actions">
+              <button className="btn primary" disabled={copying} onClick={copyOther}>{copying ? 'Copying…' : 'Copy to my account'}</button>
+              <button className="btn" disabled={copying} onClick={skipOther}>Not now</button>
+            </span>
+          </div>
+        )}
         <div className="tabbar" role="tablist">
           {tabs.tabs.map((id, i) => {
             const on = i === tabs.active && view === 'page';
@@ -423,7 +453,7 @@ function Workspace({ userKey, email }) {
         )}
       </main>
       {view === 'settings' && (
-        <Settings theme={theme} setTheme={setTheme} look={look} setLook={setLook} prefs={prefs} setPref={setPref}
+        <Settings onFindOther={async () => { await setMeta('otherNotesDismissed', []); const f = await findOtherNotes(userKey); setOtherNotes(f); return f.reduce((a, x) => a + x.pages, 0); }} theme={theme} setTheme={setTheme} look={look} setLook={setLook} prefs={prefs} setPref={setPref}
           mode={mode} setMode={setMode} sync={sync} email={email} initial={settingsTab}
           onSignOut={signOut} onImport={() => { setView('page'); setShowImport(true); }} onClose={() => setView('page')} notebooks={notebooks} pages={pages}
           vaultName={vaultName} onRenameVault={(n) => renameVault(activeVault, n, prefs.vaultName)} onManageVaults={() => { setView('page'); setShowVaults(true); }} onDeleteVault={() => { setView('page'); setShowVaults({ deleteId: activeVault }); }} />
