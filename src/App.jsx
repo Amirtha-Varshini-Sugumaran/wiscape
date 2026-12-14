@@ -215,8 +215,8 @@ function Workspace({ userKey, email }) {
   const pagesAll = useLiveQuery(() => db().pages.toArray(), [userKey]);
   const reg = useMemo(() => {
     if (!notebooksAll || !pagesAll) return null;
-    const { sysIds, page: regPage } = findRegistry(notebooksAll, pagesAll);
-    return { ...parseRegistry(regPage, prefs.vaultName || 'Wiscape'), sysIds };
+    const { sysIds, page: regPage, raw } = findRegistry(notebooksAll, pagesAll);
+    return { ...parseRegistry(regPage, prefs.vaultName || 'Wiscape', raw), sysIds };
   }, [notebooksAll, pagesAll, prefs.vaultName]);
   const activeVault = !reg ? MAIN : reg.vaults.some((v) => v.id === vault) ? vault : (reg.vaults[0]?.id || MAIN);
   const vaultInfo = reg?.vaults.find((v) => v.id === activeVault);
@@ -459,5 +459,14 @@ function SyncBadge({ sync }) {
     error: ['🔴', 'Sync problem — will retry'],
   };
   const [dot, label] = map[sync.state] || map.idle;
-  return <div className="sync" title={sync.error || ''}><span>{dot}</span><span className="small">{label}</span></div>;
+  const when = sync.lastSynced ? new Date(sync.lastSynced).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  const canSync = sync.state !== 'local';
+  return (
+    <button type="button" className="sync sync-btn" disabled={!canSync} onClick={() => syncNow()}
+      title={sync.error ? `Sync problem: ${sync.error} — tap to retry` : canSync ? 'Tap to sync now' : ''}>
+      <span>{dot}</span>
+      <span className="small">{label}{when && sync.state === 'synced' ? ` · ${when}` : ''}{canSync && sync.state !== 'syncing' ? ' · tap to sync' : ''}</span>
+      {sync.state === 'error' && sync.error && <span className="small sync-err">{sync.error}</span>}
+    </button>
+  );
 }

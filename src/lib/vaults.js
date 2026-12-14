@@ -1,5 +1,7 @@
 import { db } from './db.js';
 import { scheduleSync } from './sync.js';
+import { toRaw, mergeRaw, rawToContent } from './regmerge.js';
+export { toRaw, mergeRaw, rawToContent };
 
 /*
  * Vaults, like Obsidian: separate collections of notebooks.
@@ -18,22 +20,61 @@ const uid = () => crypto.randomUUID();
 
 export const isSystemNotebook = (nb) => nb && nb.title === SYS_TITLE;
 
-/** Find the registry in a list of notebooks/pages (oldest wins if a second device made one too). */
+/*
+ * The registry is merged, never overwritten: every vault, notebook→vault
+ * assignment, star and "main removed" flag carries its own timestamp, and two
+ * copies are combined key by key (newest wins). So a change made on the phone
+ * and a different change made on the computer both survive.
+ */
+const isRegPage = (p, sysIds) => sysIds.has(p.notebook_id) && p.title === REG_TITLE;
+
+/** Friendly view used by the app: active vaults, notebook → vault map, starred ids. */
+function rawToReg(raw, mainName) {
+  const removedMain = !!raw.removedMain?.on;
+  const vaults = Object.entries(raw.vaults).filter(([, v]) => v && !v.del && v.name)
+    .map(([id, v]) => ({ id, name: v.name, created_at: v.created_at || '' }))
+    .sort((x, y) => (x.created_at || '').localeCompare(y.created_at || ''));
+  const main = vaults.find((v) => v.id === MAIN);
+  if (main) { vaults.splice(vaults.indexOf(main), 1); }
+  if (!removedMain) vaults.unshift({ id: MAIN, name: main?.name || mainName, created_at: '' });
+  const nb = {};
+  for (const [k, v] of Object.entries(raw.nb)) if (v && v.v) nb[k] = v.v;
+  const fav = Object.entries(raw.fav).filter(([, v]) => v && v.on).map(([k]) => k);
+  return { vaults, nb, removedMain, fav };
+}
+
+/** Write what a mutator changed back into the raw form, stamping each change. */
+function applyDiff(raw, before, after, t) {
+  const bV = new Map(before.vaults.map((v) => [v.id, v]));
+  const aV = new Map(after.vaults.map((v) => [v.id, v]));
+  for (const [id, v] of aV) {
+    const o = bV.get(id);
+    if (!o || o.name !== v.name) raw.vaults[id] = { name: v.name, created_at: v.created_at || o?.created_at || t, t };
+  }
+  for (const [id, o] of bV) if (!aV.has(id)) raw.vaults[id] = { name: o.name, created_at: o.created_at, del: true, t };
+  for (const k of new Set([...Object.keys(before.nb), ...Object.keys(after.nb)])) {
+    if (before.nb[k] !== after.nb[k]) raw.nb[k] = { v: after.nb[k] || null, t };
+  }
+  const bF = new Set(before.fav); const aF = new Set(after.fav || []);
+  for (const id of aF) if (!bF.has(id)) raw.fav[id] = { on: true, t };
+  for (const id of bF) if (!aF.has(id)) raw.fav[id] = { on: false, t };
+  if (!!after.removedMain !== before.removedMain) raw.removedMain = { on: !!after.removedMain, t };
+  return raw;
+}
+
+/** Find every registry copy (a second device may have made its own) and merge them. */
 export function findRegistry(notebooks, pages) {
   const sys = notebooks.filter((n) => isSystemNotebook(n) && !n.deleted).sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''));
   const ids = new Set(sys.map((n) => n.id));
-  const regs = pages.filter((p) => ids.has(p.notebook_id) && p.title === REG_TITLE && !p.deleted)
-    .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''));
-  return { sysIds: ids, page: regs[0] || null };
+  const regs = pages.filter((p) => isRegPage(p, ids) && !p.deleted)
+    .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || '') || a.id.localeCompare(b.id));
+  let raw = { vaults: {}, nb: {}, fav: {}, removedMain: null };
+  for (const p of regs) raw = mergeRaw(raw, toRaw(p.content));
+  return { sysIds: ids, page: regs[0] || null, pages: regs, raw };
 }
 
-export function parseRegistry(page, mainName = 'Wiscape') {
-  let data = {};
-  try { data = JSON.parse(page?.content || '{}'); } catch { /* ignore */ }
-  const vaults = Array.isArray(data.vaults) ? data.vaults.filter((v) => v && v.id && v.name) : [];
-  const removedMain = !!data.removedMain;
-  if (!removedMain && !vaults.some((v) => v.id === MAIN)) vaults.unshift({ id: MAIN, name: mainName, created_at: '' });
-  return { vaults, nb: data.nb && typeof data.nb === 'object' ? data.nb : {}, removedMain, fav: Array.isArray(data.fav) ? data.fav : [] };
+export function parseRegistry(page, mainName = 'Wiscape', raw = null) {
+  return rawToReg(raw || toRaw(page?.content), mainName);
 }
 
 // A notebook whose vault was deleted belongs to no vault, so it is never shown.
@@ -45,7 +86,7 @@ function edit(mutator, mainName) {
   queue = queue.then(async () => {
     const notebooks = await db().notebooks.toArray();
     const pages = await db().pages.toArray();
-    let { sysIds, page } = findRegistry(notebooks, pages);
+    let { sysIds, page, pages: copies, raw } = findRegistry(notebooks, pages);
     const t = now();
     if (!page) {
       let sysId = [...sysIds][0];
@@ -55,9 +96,13 @@ function edit(mutator, mainName) {
       }
       page = { id: uid(), notebook_id: sysId, parent_id: null, title: REG_TITLE, icon: '⚙️', content: '{}', position: 0, deleted: 0, dirty: 1, created_at: t, updated_at: t };
     }
-    const reg = parseRegistry(page, mainName);
+    const before = rawToReg(raw, mainName);
+    const reg = JSON.parse(JSON.stringify(before));
     const result = mutator(reg);
-    await db().pages.put({ ...page, content: JSON.stringify({ vaults: reg.vaults, nb: reg.nb, removedMain: reg.removedMain || undefined, fav: reg.fav && reg.fav.length ? reg.fav : undefined }), updated_at: t, dirty: 1 });
+    applyDiff(raw, before, reg, t);
+    await db().pages.put({ ...page, content: rawToContent(raw), updated_at: t, dirty: 1 });
+    // Fold any extra copies into the main one so only one is kept.
+    for (const extra of copies.slice(1)) await db().pages.update(extra.id, { deleted: 1, updated_at: t, dirty: 1 });
     scheduleSync(800);
     return result;
   }).catch((e) => { console.error('Vault update failed', e); });
@@ -86,8 +131,8 @@ export async function deleteVault(id, mainName) {
   // Notebooks keep pointing at the deleted vault, so they are hidden everywhere.
   const notebooks = await db().notebooks.toArray();
   const pages = await db().pages.toArray();
-  const { page } = findRegistry(notebooks, pages);
-  const reg = parseRegistry(page, mainName);
+  const { page, raw } = findRegistry(notebooks, pages);
+  const reg = parseRegistry(page, mainName, raw);
   const gone = notebooks.filter((n) => !isSystemNotebook(n) && vaultOf(reg, n.id) === id).map((n) => n.id);
   const t = now();
   if (gone.length) {

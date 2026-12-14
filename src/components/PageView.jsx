@@ -9,6 +9,7 @@ import { outlineOf, extractWikiLinks } from '../lib/markdown.js';
 import { jumpTo, takePendingJump } from '../lib/jump.js';
 import Menu from './Menu.jsx';
 import Icon from './Icons.jsx';
+import { syncNow } from '../lib/sync.js';
 
 const MODES = [
   { id: 'edit', label: 'Write', icon: '✏️' },
@@ -257,9 +258,14 @@ export default function PageView({ page, notebook, crumbs, children, onOpen, onW
         </button>
         <span className="sb-words"><Icon name="book" size={15} />{stats.words.toLocaleString()} words</span>
         <span className="sb-chars">{stats.chars.toLocaleString()} characters</span>
-        <span className={`sb-sync sb-${sync?.state || 'idle'}`} title={{ synced: 'All changes saved to the cloud', syncing: 'Syncing…', offline: 'Offline — changes will sync later', error: 'Sync problem — will retry', local: 'Saved on this device only' }[sync?.state] || 'Ready'}>
+        <button type="button" className={`sb-sync sb-${sync?.state || 'idle'}`} disabled={sync?.state === 'local'} onClick={() => syncNow()}
+          title={sync?.state === 'error' ? `Sync problem: ${sync.error} — tap to retry` : sync?.state === 'local' ? 'Saved on this device only' : 'Tap to sync now'}>
           <Icon name="sync" size={15} />
-        </span>
+          <span className="sb-sync-label">{{
+            synced: `Synced${sync?.lastSynced ? ' ' + new Date(sync.lastSynced).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}`,
+            syncing: 'Syncing…', offline: 'Offline', error: 'Sync error — tap to retry', local: 'This device only',
+          }[sync?.state] || 'Sync'}</span>
+        </button>
       </div>
       <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={onPickImages} />
     </div>

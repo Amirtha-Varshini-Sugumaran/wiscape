@@ -942,3 +942,12 @@ a.tag:hover { filter: brightness(1.1); text-decoration: none; }
 .cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--accent-soft) !important; color: var(--text) !important; }
 .cm-completionDetail { color: var(--text-3); margin-left: 10px; font-style: normal !important; font-size: 12px; }
 .contents > .icon-btn { display: none; }
+
+/* Sync badge doubles as a "sync now" button */
+.sync-btn { background: none; border: 0; font: inherit; text-align: left; cursor: pointer; width: 100%; flex-wrap: wrap; }
+.sync-btn:disabled { cursor: default; }
+.sync-btn:hover:not(:disabled) .small { color: var(--text); }
+.sync-err { flex-basis: 100%; color: #e06c6c; white-space: normal; }
+.status-bar .sb-sync { gap: 6px; align-items: center; }
+.status-bar .sb-sync:disabled { cursor: default; text-decoration: none; }
+.sb-error { color: #e06c6c; }

@@ -1,5 +1,6 @@
 import { supabase } from './supabase.js';
 import { db, getMeta, setMeta } from './db.js';
+import { REG_TITLE, toRaw, mergeRaw, rawToContent } from './regmerge.js';
 
 // ---- status broadcasting (for the little sync indicator) ----
 const listeners = new Set();
@@ -25,6 +26,7 @@ function clean(row, table) {
 }
 
 let running = null;
+let needPush = false;
 let again = false;
 let timer = null;
 
@@ -48,6 +50,7 @@ export async function syncNow() {
       await pullTable('notebooks');
       await pullTable('pages');
       setStatus({ state: 'synced', lastSynced: new Date().toISOString() });
+      if (needPush) { needPush = false; again = true; }
     } catch (e) {
       console.error('Sync failed', e);
       setStatus({ state: 'error', error: e.message || String(e) });
@@ -64,6 +67,18 @@ async function pushTable(table) {
     const batch = dirty.slice(i, i + 200);
     // Parents before children so the database's links stay valid.
     if (table === 'pages') batch.sort((a, b) => depthOf(a, dirty) - depthOf(b, dirty));
+    // The vault registry is merged with the server's copy, never overwritten.
+    if (table === 'pages') {
+      for (const r of batch) {
+        if (r.title !== REG_TITLE || r.deleted) continue;
+        const { data, error } = await supabase.from('pages').select('content').eq('id', r.id).maybeSingle();
+        if (error) throw error;
+        if (data) {
+          const merged = rawToContent(mergeRaw(toRaw(data.content), toRaw(r.content)));
+          if (merged !== r.content) { r.content = merged; await db().pages.update(r.id, { content: merged }); }
+        }
+      }
+    }
     const { error } = await supabase.from(table).upsert(batch.map((r) => clean(r, table)));
     if (error) throw error;
     // Only clear the flag if nothing changed while we were uploading.
@@ -102,9 +117,18 @@ async function pullTable(table) {
     await db().transaction('rw', db()[table], async () => {
       for (const remote of data) {
         const local = await db()[table].get(remote.id);
+        const { user_id, synced_at, ...rest } = remote;
+        // Vault registry: combine both copies key by key so no device's change is lost.
+        if (table === 'pages' && remote.title === REG_TITLE && local && !remote.deleted) {
+          const merged = rawToContent(mergeRaw(toRaw(remote.content), toRaw(local.content)));
+          const same = merged === rawToContent(toRaw(remote.content));
+          if (!same) needPush = true;
+          await db().pages.put({ ...rest, content: merged, deleted: 0, dirty: same ? 0 : 1,
+            updated_at: same ? rest.updated_at : new Date().toISOString() });
+          continue;
+        }
         // Last edit wins: keep a newer unsynced local edit.
         if (local && local.dirty && local.updated_at >= remote.updated_at) continue;
-        const { user_id, synced_at, ...rest } = remote;
         await db()[table].put({ ...rest, deleted: rest.deleted ? 1 : 0, dirty: 0 });
       }
     });
@@ -133,12 +157,18 @@ export function startAutoSync() {
   window.addEventListener('online', go);
   window.addEventListener('offline', offline);
   window.addEventListener('focus', go);
-  const iv = setInterval(go, 30_000);
+  // Phones rarely send "focus" when you switch back to the app; these fire reliably.
+  const vis = () => { if (document.visibilityState === 'visible') go(); };
+  document.addEventListener('visibilitychange', vis);
+  window.addEventListener('pageshow', go);
+  const iv = setInterval(() => { if (document.visibilityState === 'visible') go(); }, 15_000);
   go();
   return () => {
     window.removeEventListener('online', go);
     window.removeEventListener('offline', offline);
     window.removeEventListener('focus', go);
+    document.removeEventListener('visibilitychange', vis);
+    window.removeEventListener('pageshow', go);
     clearInterval(iv);
   };
 }
