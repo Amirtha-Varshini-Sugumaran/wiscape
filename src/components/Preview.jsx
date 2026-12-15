@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -49,8 +49,12 @@ const HEADINGS = { h1: heading('h1'), h2: heading('h2'), h3: heading('h3'), h4: 
 function Preview({ source, onToggleTask, onWikiLink, onTag }) {
   const dark = useIsDark();
   const rootRef = useRef(null);
+  // Keep the latest callbacks in a ref so the rendering pieces below never need rebuilding
+  // (rebuilding them made diagrams and folded sections reset on every update).
+  const cb = useRef({});
+  cb.current = { onToggleTask, onWikiLink, onTag };
 
-  const components = {
+  const components = useMemo(() => ({
     code({ className, children, node, ...rest }) {
       const lang = /language-([\w-]+)/.exec(className || '')?.[1];
       const raw = textOf(children).replace(/\n$/, '');
@@ -79,11 +83,11 @@ function Preview({ source, onToggleTask, onWikiLink, onTag }) {
         const cls = (rest.className || 'wikilink') + (target ? '' : ' same-page');
         return <a href={'#' + (head || target)} className={cls} onClick={(e) => {
           e.preventDefault();
-          if (!target) jumpTo(head, rootRef.current); else onWikiLink?.(target, head);
+          if (!target) jumpTo(head, rootRef.current); else cb.current.onWikiLink?.(target, head);
         }}>{children}</a>;
       }
       if (href.startsWith('tag:')) {
-        return <a href={'#' + href.slice(4)} className="tag" onClick={(e) => { e.preventDefault(); onTag?.(href.slice(4)); }}>{children}</a>;
+        return <a href={'#' + href.slice(4)} className="tag" onClick={(e) => { e.preventDefault(); cb.current.onTag?.(href.slice(4)); }}>{children}</a>;
       }
       if (href.startsWith('#')) {
         return <a href={href} className="same-page" onClick={(e) => { e.preventDefault(); jumpTo(decodeURIComponent(href.slice(1)), rootRef.current); }}>{children}</a>;
@@ -104,13 +108,13 @@ function Preview({ source, onToggleTask, onWikiLink, onTag }) {
       return (
         <li className={className} {...rest}
           onClickCapture={(e) => {
-            if (e.target.type === 'checkbox' && offset != null) { e.preventDefault(); onToggleTask?.(offset); }
+            if (e.target.type === 'checkbox' && offset != null) { e.preventDefault(); cb.current.onToggleTask?.(offset); }
           }}>
           {children}
         </li>
       );
     },
-  };
+  }), [dark]);
 
   return (
     <div className="markdown" ref={rootRef}>

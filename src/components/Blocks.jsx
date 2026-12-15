@@ -95,23 +95,29 @@ async function getMermaid(dark) {
   return mermaid;
 }
 
+const mermaidCache = new Map(); // "dark|source" -> svg, so a diagram never blanks while redrawing
 export function MermaidBlock({ source, dark }) {
-  const [svg, setSvg] = useState('');
+  const key = (dark ? 'd|' : 'l|') + source;
+  const [svg, setSvg] = useState(() => mermaidCache.get(key) || '');
   const [err, setErr] = useState('');
   const id = 'm' + useId().replace(/[^a-zA-Z0-9]/g, '');
   useEffect(() => {
     let alive = true;
+    const cached = mermaidCache.get(key);
+    if (cached) { setSvg(cached); setErr(''); return () => { alive = false; }; }
     const t = setTimeout(async () => {
       try {
         const mermaid = await getMermaid(dark);
         const { svg } = await mermaid.render(id + Date.now(), source);
+        if (mermaidCache.size > 200) mermaidCache.clear();
+        mermaidCache.set(key, svg);
         if (alive) { setSvg(svg); setErr(''); }
       } catch (e) {
         if (alive) setErr(String(e.message || e).split('\n')[0]);
       }
     }, 250);
     return () => { alive = false; clearTimeout(t); };
-  }, [source, dark, id]);
+  }, [key, source, dark, id]);
   if (err) return <div className="block-error">Diagram error: {err}</div>;
   return <div className="mermaid-block" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
