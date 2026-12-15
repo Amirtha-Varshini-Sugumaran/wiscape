@@ -22,5 +22,8 @@ export function mergeRaw(a, b) {
   }
   return out;
 }
-export const rawToContent = (raw) => JSON.stringify({ v: 2, ...raw });
+// Stable JSON (sorted keys) so the same registry always produces the same text.
+const sortDeep = (x) => (Array.isArray(x) ? x.map(sortDeep)
+  : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sortDeep(x[k])])) : x);
+export const rawToContent = (raw) => JSON.stringify(sortDeep({ v: 2, vaults: raw.vaults || {}, nb: raw.nb || {}, fav: raw.fav || {}, removedMain: raw.removedMain || null }));
 

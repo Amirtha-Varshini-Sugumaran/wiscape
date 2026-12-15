@@ -98,6 +98,15 @@ function depthOf(page, all) {
   return d;
 }
 
+function sameRow(a, b) {
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (k === 'dirty') continue;
+    const x = a[k] ?? null, y = b[k] ?? null;
+    if (x !== y && JSON.stringify(x) !== JSON.stringify(y)) return false;
+  }
+  return true;
+}
+
 async function pullTable(table) {
   const key = `lastPulled:${table}`;
   const last = await getMeta(key, '1970-01-01T00:00:00Z');
@@ -123,13 +132,17 @@ async function pullTable(table) {
           const merged = rawToContent(mergeRaw(toRaw(remote.content), toRaw(local.content)));
           const same = merged === rawToContent(toRaw(remote.content));
           if (!same) needPush = true;
+          if (same && !local.dirty && local.content === merged && local.updated_at === rest.updated_at) continue;
           await db().pages.put({ ...rest, content: merged, deleted: 0, dirty: same ? 0 : 1,
             updated_at: same ? rest.updated_at : new Date().toISOString() });
           continue;
         }
         // Last edit wins: keep a newer unsynced local edit.
         if (local && local.dirty && local.updated_at >= remote.updated_at) continue;
-        await db()[table].put({ ...rest, deleted: rest.deleted ? 1 : 0, dirty: 0 });
+        const row = { ...rest, deleted: rest.deleted ? 1 : 0, dirty: 0 };
+        // Already have exactly this version? Skip the write so open notes don't redraw.
+        if (local && !local.dirty && local.updated_at === row.updated_at && local.deleted === row.deleted && sameRow(local, row)) continue;
+        await db()[table].put(row);
       }
     });
     for (const r of data) if (r.synced_at > maxSeen) maxSeen = r.synced_at;
